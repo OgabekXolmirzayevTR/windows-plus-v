@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --release -- -D warnings
+      - name: Tests
+        run: cargo test --release
+      - name: Build
+        run: cargo build --release
+      - name: Make sure no database file is in the repo
+        shell: bash
+        run: |
+          if git ls-files | grep -Ei '\.(db|db3|sqlite|sqlite3)(-.*)?$'; then
+            echo "A database file is tracked by git. Remove it: this repo is public." && exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winplusv-windows-x64
+          path: target/release/winplusv.exe

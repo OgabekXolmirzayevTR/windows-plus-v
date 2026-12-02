@@ -1,2 +1,63 @@
 # windows-plus-v
-Native Win+V clipboard manager written in Rust
+
+Windows uchun Win+V clipboard tarixi, to'liq Rust'da yozilgan. Windows'ning o'z
+Win+V paneli o'rniga ochiladi va admin huquqisiz, faqat joriy foydalanuvchi
+uchun ishlaydi.
+
+## Imkoniyatlar
+
+- **Win+V** bosilganda Windows paneli emas, shu ilova ochiladi (kursor/caret yonida).
+- Har bir nusxa (Ctrl+C) **SQLite** bazaga yoziladi: matn (HTML bilan), rasm (PNG), fayllar ro'yxati.
+  Bir xil narsa qayta nusxalansa, element bitta qoladi, lekin har bir nusxa `copy_events` jadvalida alohida saqlanadi.
+- Element ustiga bosish yoki **Enter** — tanlangan narsa clipboard'ga qo'yiladi va oldingi oynaga avtomatik joylashtiriladi (Ctrl+V).
+- Qidiruv butun tarix bo'yicha ishlaydi.
+- Pin qilish va o'chirish (masalan, nusxalangan parolni).
+- Parol menejerlari "tarixga qo'shmang" deb belgilagan nusxalar saqlanmaydi.
+- Tray ikonka: Ochish, Sozlamalar, Chiqish.
+
+### Sozlamalar: oynada nima ko'rinadi
+
+| Variant | Nima ko'rinadi |
+|---|---|
+| **Windows kabi** (standart) | oxirgi 25 ta element + pin qilinganlar |
+| Oxirgi 1 / 2 / 3 / 5 / 10 kun | shu muddatda nusxalanganlar + pin qilinganlar |
+| Oraliq: dan … gacha | ikki sana/vaqt orasida nusxalanganlar + pin qilinganlar |
+
+Bu sozlama faqat **ko'rinishni** belgilaydi. Bazadan hech narsa avtomatik o'chirilmaydi.
+
+Shuningdek: "Windows yonganda avtomatik ishga tushsin" (HKCU\...\Run, admin kerak emas).
+
+## Ma'lumotlar qayerda
+
+`%LOCALAPPDATA%\WinPlusV\history.db` — repodan tashqarida. `.gitignore` barcha
+`*.db`, `*.sqlite*` fayllarni chiqarib tashlaydi va CI ham bazani repoga tushib
+qolmasligini tekshiradi (repo public).
+
+Xatolar logi: `%LOCALAPPDATA%\WinPlusV\app.log` (clipboard tarkibi yozilmaydi).
+
+## Yig'ish va ishga tushirish
+
+Rust (stable, MSVC yoki GNU toolchain) kerak:
+
+```powershell
+cargo run            # debug, konsol bilan
+cargo build --release
+.\target\release\winplusv.exe
+```
+
+Rust o'rnatmasdan: GitHub Actions'dagi oxirgi CI run'dan `winplusv-windows-x64` artefaktini yuklab oling.
+
+Testlar (istalgan OS'da, faqat baza qismi): `cargo test`.
+
+## Qanday ishlaydi
+
+- `src/win/hook.rs` — `WH_KEYBOARD_LL` hook. Win bosilgan holda V kelsa, uni "yutib" qo'yadi va o'z oynamizni ochadi. Start menyu ochilib ketmasligi uchun "mask" tugma (0xE8) yuboriladi.
+- `src/win/clipboard.rs` — `AddClipboardFormatListener` orqali har bir o'zgarishni o'qiydi; qayta qo'yishda o'z yozuvimizni tarixga qo'shmaydi.
+- `src/store.rs` — SQLite sxemasi va so'rovlar (`rusqlite`, bundled).
+- `src/range.rs` — ko'rinish oralig'i (Windows kabi / N kun / dan–gacha).
+- `ui/app.slint` — Slint UI.
+
+## Ma'lum cheklovlar
+
+- Admin huquqi bilan ishlayotgan oyna faol bo'lsa, oddiy jarayondagi hook Win+V ni ko'rmaydi (Windows UIPI cheklovi).
+- Ish kompyuterida ishlatishdan oldin IT bo'limi bilan kelishib oling: clipboard tarixi maxfiy ma'lumotlarni saqlashi mumkin.

@@ -1,0 +1,124 @@
+//! Focus handling, window placement and synthetic key presses.
+
+use std::mem::size_of;
+
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowThreadProcessId,
+    IsWindow, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, GUITHREADINFO, GWL_EXSTYLE, SW_HIDE, SW_SHOW,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+};
+
+/// Unassigned virtual key used as a "mask" (same trick AutoHotkey uses).
+const VK_MASK: u16 = 0xE8;
+
+fn key(vk: u16, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+pub fn send_mask_key() {
+    unsafe {
+        SendInput(&[key(VK_MASK, false), key(VK_MASK, true)], size_of::<INPUT>() as i32);
+    }
+}
+
+pub fn send_ctrl_v() {
+    let ctrl = VK_CONTROL.0;
+    let v = 0x56;
+    unsafe {
+        SendInput(&[key(ctrl, false), key(v, false), key(v, true), key(ctrl, true)], size_of::<INPUT>() as i32);
+    }
+}
+
+/// HWNDs are passed between threads as plain integers.
+pub fn foreground() -> isize {
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+fn hwnd(h: isize) -> HWND {
+    HWND(h as *mut _)
+}
+
+/// Text caret of the focused control in `window` (screen coordinates), else the mouse cursor.
+pub fn caret_or_cursor(window: isize) -> (i32, i32) {
+    unsafe {
+        if window != 0 {
+            let thread = GetWindowThreadProcessId(hwnd(window), None);
+            let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            if GetGUIThreadInfo(thread, &mut info).is_ok() && !info.hwndCaret.is_invalid() {
+                let mut p = POINT { x: info.rcCaret.left, y: info.rcCaret.bottom };
+                if ClientToScreen(info.hwndCaret, &mut p).as_bool() && (p.x != 0 || p.y != 0) {
+                    return (p.x, p.y);
+                }
+            }
+        }
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        (p.x, p.y)
+    }
+}
+
+/// Work area (screen minus taskbar) of the monitor containing the point.
+pub fn work_area(x: i32, y: i32) -> RECT {
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut info).as_bool() {
+            info.rcWork
+        } else {
+            RECT { left: 0, top: 0, right: 1920, bottom: 1080 }
+        }
+    }
+}
+
+/// Bring a window to the front, even from a background process.
+pub fn force_foreground(target: isize) {
+    if target == 0 {
+        return;
+    }
+    unsafe {
+        let target = hwnd(target);
+        if !IsWindow(target).as_bool() {
+            return;
+        }
+        let fg = GetForegroundWindow();
+        let fg_thread = GetWindowThreadProcessId(fg, None);
+        let me = GetCurrentThreadId();
+        let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
+        let _ = BringWindowToTop(target);
+        let _ = SetForegroundWindow(target);
+        if attached {
+            let _ = AttachThreadInput(me, fg_thread, false);
+        }
+    }
+}
+
+/// Keep the popup off the taskbar and out of Alt+Tab.
+pub fn make_tool_window(window: isize) {
+    unsafe {
+        let h = hwnd(window);
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let new = (ex | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
+        if new != ex {
+            let _ = ShowWindow(h, SW_HIDE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, new);
+            let _ = ShowWindow(h, SW_SHOW);
+        }
+    }
+}

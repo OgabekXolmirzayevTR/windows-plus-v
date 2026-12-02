@@ -25,7 +25,21 @@ uchun ishlaydi.
 
 Bu sozlama faqat **ko'rinishni** belgilaydi. Bazadan hech narsa avtomatik o'chirilmaydi.
 
-Shuningdek: "Windows yonganda avtomatik ishga tushsin" (HKCU\...\Run, admin kerak emas).
+### Ishga tushish (Startup apps)
+
+Birinchi ishga tushirilganda ilova o'zini **Startup apps** ro'yxatiga qo'shadi
+(`HKCU\...\CurrentVersion\Run`, admin kerak emas), shuning uchun kompyuter
+yoqilishi bilan ishlay boshlaydi. U *Sozlamalar > Ilovalar > Ishga tushirish* va
+Task Manager'dagi "Startup apps" ro'yxatida ko'rinadi. O'chirish kerak bo'lsa,
+ilova sozlamalaridagi belgini olib tashlang yoki o'sha ro'yxatlardan o'chiring;
+ilova keyin uni o'zi qayta yoqmaydi.
+
+### Maxfiylik: hamma narsa lokal
+
+- Barcha ma'lumotlar faqat shu kompyuterda, `%LOCALAPPDATA%\WinPlusV` papkasida turadi.
+- Ilovada **hech qanday tarmoq kodi yo'q**: HTTP, telemetriya, yangilanish tekshiruvi yo'q.
+- Buni tekshirish mumkin: CI har safar bog'liqliklar ichida HTTP/TLS/socket kutubxonalari yo'qligini
+  va `src/` da tarmoq chaqiruvlari yo'qligini tekshiradi, topilsa build xato bilan tugaydi.
 
 ## Ma'lumotlar qayerda
 

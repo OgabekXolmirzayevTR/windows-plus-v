@@ -55,6 +55,14 @@ pub fn run() -> Result<()> {
 
     let db_path = data_dir().join("history.db");
     let store = Arc::new(Mutex::new(Store::open(&db_path).context("open database")?));
+    {
+        let s = store.lock().unwrap();
+        let first_run = s.setting("autostart_default_applied").ok().flatten().is_none();
+        win::autostart::apply_default(first_run);
+        if first_run {
+            let _ = s.set_setting("autostart_default_applied", "1");
+        }
+    }
     let ui = AppWindow::new()?;
     let state: Shared = Rc::new(RefCell::new(State {
         store: store.clone(),

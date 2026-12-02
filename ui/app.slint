@@ -11,6 +11,26 @@ export struct ClipItem {
     pinned: bool,
 }
 
+// Our own look, following the system light/dark setting.
+global Theme {
+    out property <bool> dark: Palette.color-scheme != ColorScheme.light;
+    out property <color> bg: dark ? #15161b : #f5f6fa;
+    out property <color> surface: dark ? #1e2027 : #ffffff;
+    out property <color> surface-hover: dark ? #262932 : #eef0f6;
+    out property <color> tile: dark ? #2a2d37 : #eceef5;
+    out property <color> border: dark ? #ffffff12 : #0000000f;
+    out property <color> text: dark ? #eef0f5 : #17181d;
+    out property <color> muted: dark ? #959bab : #687082;
+    out property <color> faint: dark ? #5f6574 : #a2a7b4;
+    out property <color> accent: dark ? #8f80ff : #5a4cf0;
+    out property <color> accent-2: dark ? #45b4ff : #2b88f0;
+    out property <color> danger: dark ? #ff6b6b : #e03e3e;
+    out property <color> selected-bg: dark ? #8f80ff24 : #5a4cf014;
+    out property <brush> accent-gradient: dark
+        ? @linear-gradient(135deg, #8f80ff 0%, #45b4ff 100%)
+        : @linear-gradient(135deg, #5a4cf0 0%, #2b88f0 100%);
+}
+
 // Segoe MDL2 Assets ships with Windows 10 and 11.
 global Glyph {
     out property <string> pin: "\u{E718}";
@@ -24,25 +44,26 @@ global Glyph {
     out property <string> image: "\u{EB9F}";
     out property <string> files: "\u{E8B7}";
     out property <string> clipboard: "\u{E77F}";
+    out property <string> warning: "\u{E7BA}";
 }
 
 component IconButton inherits Rectangle {
     in property <string> glyph;
     in property <bool> active;
-    in property <length> glyph-size: 12px;
+    in property <length> glyph-size: 14px;
     callback clicked;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    background: ta.pressed ? Palette.foreground.with-alpha(0.12)
-              : ta.has-hover ? Palette.foreground.with-alpha(0.07)
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: ta.pressed ? Theme.text.with-alpha(0.14)
+              : ta.has-hover ? Theme.text.with-alpha(0.08)
               : transparent;
-    animate background { duration: 90ms; }
+    animate background { duration: 100ms; }
     Text {
         text: root.glyph;
         font-family: "Segoe MDL2 Assets";
         font-size: root.glyph-size;
-        color: root.active ? Palette.accent-background : Palette.foreground.with-alpha(0.8);
+        color: root.active ? Theme.accent : ta.has-hover ? Theme.text : Theme.muted;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -52,20 +73,64 @@ component IconButton inherits Rectangle {
     }
 }
 
-// Small rounded label, e.g. the current range in the header.
-component Chip inherits Rectangle {
-    in property <string> text;
-    border-radius: 9px;
-    height: 18px;
-    background: Palette.foreground.with-alpha(0.07);
+component SearchBox inherits Rectangle {
+    in-out property <string> text;
+    callback edited(string);
+    public function focus-input() { input.focus(); }
+
+    height: 42px;
+    border-radius: 12px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent.with-alpha(0.75) : Theme.border;
+    animate border-color { duration: 120ms; }
+
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: 14px;
+        padding-right: 6px;
+        spacing: 10px;
         Text {
-            text: root.text;
-            font-size: 10.5px;
+            text: Glyph.search;
+            font-family: "Segoe MDL2 Assets";
+            font-size: 14px;
             vertical-alignment: center;
-            color: Palette.foreground.with-alpha(0.7);
+            color: input.has-focus ? Theme.accent : Theme.muted;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                text <=> root.text;
+                font-size: 14px;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                edited => { root.edited(self.text); }
+            }
+            if root.text == "" : Text {
+                width: 100%;
+                height: 100%;
+                text: "Qidirish…";
+                font-size: 14px;
+                vertical-alignment: center;
+                color: Theme.faint;
+            }
+        }
+        if root.text != "" : VerticalLayout {
+            alignment: center;
+            IconButton {
+                width: 28px;
+                height: 28px;
+                glyph: Glyph.close;
+                glyph-size: 10px;
+                clicked => {
+                    root.text = "";
+                    root.edited("");
+                    input.focus();
+                }
+            }
         }
     }
 }
@@ -74,25 +139,25 @@ component Chip inherits Rectangle {
 component Hint inherits HorizontalLayout {
     in property <string> key;
     in property <string> label;
-    spacing: 4px;
+    spacing: 5px;
     Rectangle {
-        border-radius: 4px;
+        border-radius: 5px;
         border-width: 1px;
-        border-color: Palette.foreground.with-alpha(0.15);
-        background: Palette.foreground.with-alpha(0.04);
+        border-color: Theme.border;
+        background: Theme.surface;
         HorizontalLayout {
-            padding-left: 5px;
-            padding-right: 5px;
-            padding-top: 1px;
-            padding-bottom: 1px;
-            Text { text: root.key; font-size: 9.5px; color: Palette.foreground.with-alpha(0.75); }
+            padding-left: 6px;
+            padding-right: 6px;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            Text { text: root.key; font-size: 11px; font-weight: 600; color: Theme.muted; }
         }
     }
     Text {
         text: root.label;
-        font-size: 10px;
+        font-size: 11.5px;
         vertical-alignment: center;
-        color: Palette.foreground.with-alpha(0.5);
+        color: Theme.faint;
     }
 }
 
@@ -105,12 +170,12 @@ component ClipRow inherits Rectangle {
     callback hovered;
 
     // Keep in sync with AppWindow.row-pitch.
-    height: 72px;
-    border-radius: 8px;
-    background: selected ? Palette.accent-background.with-alpha(0.13)
-              : ta.has-hover ? Palette.foreground.with-alpha(0.06)
-              : Palette.foreground.with-alpha(0.035);
-    animate background { duration: 90ms; }
+    height: 76px;
+    border-radius: 14px;
+    background: selected ? Theme.selected-bg : ta.has-hover ? Theme.surface-hover : Theme.surface;
+    border-width: 1px;
+    border-color: selected ? Theme.accent.with-alpha(0.55) : Theme.border;
+    animate background, border-color { duration: 110ms; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -118,36 +183,33 @@ component ClipRow inherits Rectangle {
         moved => { root.hovered(); }
     }
 
-    // Accent bar on the selected row.
-    Rectangle {
-        x: 0;
-        y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: selected ? 28px : 0px;
-        border-radius: 1.5px;
-        background: Palette.accent-background;
-        animate height { duration: 120ms; easing: ease-out; }
-    }
-
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 6px;
+        padding-right: 8px;
         padding-top: 8px;
         padding-bottom: 8px;
-        spacing: 10px;
+        spacing: 12px;
 
+        // Left tile: the image itself, or an icon for the kind.
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 32px;
-                height: 32px;
-                border-radius: 8px;
-                background: selected ? Palette.accent-background.with-alpha(0.18) : Palette.foreground.with-alpha(0.06);
-                Text {
+                width: 50px;
+                height: 50px;
+                border-radius: 11px;
+                clip: true;
+                background: selected && !item.has-thumb ? Theme.accent-gradient : Theme.tile;
+                if item.has-thumb : Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: item.thumb;
+                    image-fit: cover;
+                }
+                if !item.has-thumb : Text {
                     text: item.kind == "image" ? Glyph.image : item.kind == "files" ? Glyph.files : Glyph.text;
                     font-family: "Segoe MDL2 Assets";
-                    font-size: 14px;
-                    color: selected ? Palette.accent-background : Palette.foreground.with-alpha(0.7);
+                    font-size: 18px;
+                    color: selected ? #ffffff : Theme.muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -157,41 +219,31 @@ component ClipRow inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 3px;
-            if item.has-thumb : Rectangle {
-                height: 36px;
-                clip: true;
-                border-radius: 4px;
-                Image {
-                    source: item.thumb;
-                    image-fit: contain;
-                    horizontal-alignment: left;
-                    width: parent.width;
-                    height: parent.height;
-                }
-            }
-            if !item.has-thumb : Text {
+            spacing: 4px;
+            Text {
                 text: item.preview;
                 wrap: word-wrap;
                 overflow: elide;
-                max-height: 36px;
-                font-size: 13px;
-                color: Palette.foreground;
+                max-height: 40px;
+                font-size: 14px;
+                font-weight: item.kind == "text" ? 400 : 600;
+                color: Theme.text;
             }
             HorizontalLayout {
-                spacing: 5px;
+                spacing: 6px;
                 if item.pinned : Text {
                     text: Glyph.pinned;
                     font-family: "Segoe MDL2 Assets";
-                    font-size: 9px;
+                    font-size: 10px;
                     vertical-alignment: center;
-                    color: Palette.accent-background;
+                    color: Theme.accent;
                 }
                 Text {
                     text: item.time + (item.meta == "" ? "" : "  ·  " + item.meta);
-                    font-size: 10.5px;
+                    font-size: 12px;
                     overflow: elide;
-                    color: Palette.foreground.with-alpha(0.5);
+                    vertical-alignment: center;
+                    color: Theme.muted;
                 }
             }
         }
@@ -199,9 +251,9 @@ component ClipRow inherits Rectangle {
         // Actions show on the selected (= hovered) row only.
         HorizontalLayout {
             alignment: center;
-            spacing: 0px;
+            spacing: 2px;
             opacity: selected ? 1 : 0;
-            animate opacity { duration: 90ms; }
+            animate opacity { duration: 110ms; }
             IconButton {
                 glyph: item.pinned ? Glyph.pinned : Glyph.pin;
                 active: item.pinned;
@@ -215,14 +267,72 @@ component ClipRow inherits Rectangle {
     }
 }
 
+component Card inherits Rectangle {
+    border-radius: 14px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        @children
+    }
+}
+
+component SectionTitle inherits Text {
+    font-size: 14px;
+    font-weight: 600;
+    color: Theme.text;
+}
+
+component Note inherits Text {
+    wrap: word-wrap;
+    font-size: 12.5px;
+    color: Theme.muted;
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> value;
+    in property <string> placeholder;
+    spacing: 5px;
+    Text { text: root.label; font-size: 12px; color: Theme.muted; }
+    LineEdit { text <=> root.value; placeholder-text: root.placeholder; }
+}
+
+component DangerButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 34px;
+    border-radius: 8px;
+    background: ta.pressed ? Theme.danger.darker(0.2) : ta.has-hover ? Theme.danger.darker(0.1) : Theme.danger;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: root.text;
+            font-size: 13.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            color: #ffffff;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Win+V";
     no-frame: true;
     always-on-top: true;
-    width: 380px;
-    height: 500px;
-    background: Palette.background;
-    default-font-size: 13px;
+    // Keep in sync with the popup size in app.rs (show_popup).
+    width: 420px;
+    height: 600px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 14px;
 
     in property <[ClipItem]> items;
     in-out property <int> selected: 0;
@@ -237,6 +347,7 @@ export component AppWindow inherits Window {
     in-out property <bool> autostart;
     in property <string> settings-error;
     in property <string> db-info;
+    in property <bool> custom-position;    // the user dragged the popup somewhere
 
     // Cleanup (separate page)
     in-out property <int> clear-mode: 0;   // 0 = everything, 1 = from … to
@@ -256,13 +367,15 @@ export component AppWindow inherits Window {
     callback quit-app();
     callback open-cleanup();
     callback clear-history();
+    callback start-drag();
+    callback reset-position();
 
     public function focus-search() {
-        search-box.focus();
+        search-box.focus-input();
     }
 
-    // Rows have a fixed height (72px) plus 6px spacing, so scrolling can be exact.
-    property <length> row-pitch: 78px;
+    // Rows have a fixed height (76px) plus 8px spacing, so scrolling can be exact.
+    property <length> row-pitch: 84px;
     function move(delta: int) {
         if items.length == 0 { return; }
         selected = Math.max(0, Math.min(items.length - 1, selected + delta));
@@ -278,7 +391,7 @@ export component AppWindow inherits Window {
     // Windows 11 draws a rounded native border; this keeps an edge on Windows 10.
     Rectangle {
         border-width: 1px;
-        border-color: Palette.foreground.with-alpha(0.1);
+        border-color: Theme.border;
     }
 
     FocusScope {
@@ -302,58 +415,120 @@ export component AppWindow inherits Window {
         }
 
         VerticalLayout {
-            padding: 10px;
-            spacing: 8px;
+            padding: 14px;
+            padding-top: 6px;
+            spacing: 12px;
 
-            HorizontalLayout {
-                spacing: 4px;
-                padding-left: 4px;
-                height: 30px;
-                Text {
-                    text: page == 0 ? "Clipboard" : page == 1 ? "Sozlamalar" : "Tozalash";
-                    font-size: 15px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    color: Palette.foreground;
+            // ---- header: grab it to move the popup ----
+            Rectangle {
+              height: 50px;
+              drag := TouchArea {
+                mouse-cursor: MouseCursor.move;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        root.start-drag();
+                    }
+                }
+              }
+              // Grip: a hint that the window can be dragged.
+              Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 0px;
+                width: 40px;
+                height: 4px;
+                border-radius: 2px;
+                background: drag.has-hover ? Theme.text.with-alpha(0.35) : Theme.text.with-alpha(0.14);
+                animate background { duration: 120ms; }
+              }
+              HorizontalLayout {
+                y: 10px;
+                width: parent.width;
+                spacing: 10px;
+                height: 40px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 10px;
+                        background: Theme.accent-gradient;
+                        Text {
+                            text: page == 0 ? Glyph.clipboard : page == 1 ? Glyph.settings : Glyph.delete;
+                            font-family: "Segoe MDL2 Assets";
+                            font-size: 15px;
+                            color: #ffffff;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
                 VerticalLayout {
                     alignment: center;
-                    padding-left: 6px;
-                    if page == 0 && root.range-label != "" : Chip { text: root.range-label; }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if page == 0 : IconButton {
-                    glyph: Glyph.delete; // open the cleanup page
-                    clicked => { root.open-cleanup(); page = 2; }
-                }
-                IconButton {
-                    glyph: page == 0 ? Glyph.settings : Glyph.back;
-                    clicked => {
-                        if page == 0 { root.open-settings(); page = 1; } else { page = 0; }
+                    spacing: 1px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: page == 0 ? "Clipboard" : page == 1 ? "Sozlamalar" : "Tozalash";
+                        font-size: 17px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: page == 0 ? root.range-label
+                            : page == 1 ? "Ko'rinish va ishga tushish"
+                            : "Tarixni bazadan o'chirish";
+                        font-size: 12px;
+                        overflow: elide;
+                        color: Theme.muted;
                     }
                 }
-                IconButton {
-                    glyph: Glyph.close;
-                    clicked => { root.hide-popup(); }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 2px;
+                    if page == 0 : VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: Glyph.delete; // open the cleanup page
+                            clicked => { root.open-cleanup(); page = 2; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: page == 0 ? Glyph.settings : Glyph.back;
+                            clicked => {
+                                if page == 0 { root.open-settings(); page = 1; } else { page = 0; }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: Glyph.close;
+                            glyph-size: 12px;
+                            clicked => { root.hide-popup(); }
+                        }
+                    }
                 }
+            }
             }
 
             Rectangle {
               vertical-stretch: 1;
+
+              // ---- history ----
               VerticalLayout {
                 visible: page == 0;
                 width: parent.width;
                 height: parent.height;
-                spacing: 8px;
-                search-box := LineEdit {
-                    placeholder-text: "Qidirish…";
+                spacing: 12px;
+                search-box := SearchBox {
                     text <=> root.search;
                     edited(t) => { root.selected = 0; root.search-edited(t); }
                 }
                 list := ScrollView {
                     vertical-stretch: 1;
                     VerticalLayout {
-                        spacing: 6px;
+                        spacing: 8px;
                         for item[i] in root.items : ClipRow {
                             item: item;
                             selected: i == root.selected;
@@ -364,88 +539,108 @@ export component AppWindow inherits Window {
                         }
                         if root.items.length == 0 : VerticalLayout {
                             alignment: center;
-                            spacing: 8px;
-                            padding-top: 110px;
-                            Text {
-                                text: root.search == "" ? Glyph.clipboard : Glyph.search;
-                                font-family: "Segoe MDL2 Assets";
-                                font-size: 30px;
-                                horizontal-alignment: center;
-                                color: Palette.foreground.with-alpha(0.3);
+                            spacing: 10px;
+                            padding-top: 100px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 64px;
+                                    height: 64px;
+                                    border-radius: 18px;
+                                    background: Theme.tile;
+                                    Text {
+                                        text: root.search == "" ? Glyph.clipboard : Glyph.search;
+                                        font-family: "Segoe MDL2 Assets";
+                                        font-size: 26px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        color: Theme.accent;
+                                    }
+                                }
                             }
                             Text {
                                 text: root.search == "" ? "Hozircha hech narsa yo'q" : "Hech narsa topilmadi";
-                                font-size: 13px;
+                                font-size: 16px;
                                 font-weight: 600;
                                 horizontal-alignment: center;
-                                color: Palette.foreground.with-alpha(0.75);
+                                color: Theme.text;
                             }
                             Text {
                                 text: root.search == "" ? "Biror narsani nusxalang (Ctrl+C)" : "Boshqa so'z bilan qidirib ko'ring";
-                                font-size: 11px;
+                                font-size: 13px;
                                 horizontal-alignment: center;
-                                color: Palette.foreground.with-alpha(0.5);
+                                color: Theme.muted;
                             }
                         }
                     }
                 }
-                Rectangle {
-                    height: 1px;
-                    background: Palette.foreground.with-alpha(0.08);
-                }
                 HorizontalLayout {
                     alignment: center;
-                    spacing: 12px;
+                    spacing: 14px;
                     Hint { key: "Enter"; label: "qo'yish"; }
-                    Hint { key: "↑↓"; label: "tanlash"; }
+                    Hint { key: "↑ ↓"; label: "tanlash"; }
                     Hint { key: "Shift+Del"; label: "o'chirish"; }
                     Hint { key: "Esc"; label: "yopish"; }
                 }
-            }
+              }
 
+              // ---- settings ----
               VerticalLayout {
                 visible: page == 1;
                 width: parent.width;
                 height: parent.height;
-                spacing: 10px;
+                spacing: 12px;
                 alignment: start;
-                Text {
-                    text: "Win+V oynasida nimalar ko'rinsin:";
-                    color: Palette.foreground;
+                Card {
+                    SectionTitle { text: "Oynada nimalar ko'rinsin"; }
+                    ComboBox {
+                        model: [
+                            "Windows kabi (oxirgi 50 ta)",
+                            "Oxirgi 1 kun",
+                            "Oxirgi 2 kun",
+                            "Oxirgi 3 kun",
+                            "Oxirgi 5 kun",
+                            "Oxirgi 10 kun",
+                            "Oraliq: dan … gacha",
+                        ];
+                        current-index <=> root.range-index;
+                    }
+                    if root.range-index == 6 : HorizontalLayout {
+                        spacing: 10px;
+                        Field { label: "Dan"; value <=> root.custom-from; placeholder: "2026-12-01 09:00"; }
+                        Field { label: "Gacha"; value <=> root.custom-to; placeholder: "2026-12-02 18:00"; }
+                    }
+                    Note {
+                        text: "Har bir nusxa (matn + HTML/RTF, rasm, fayllar) baribir bazaga yoziladi. Bu faqat oynada nima ko'rinishini belgilaydi.";
+                    }
                 }
-                ComboBox {
-                    model: [
-                        "Windows kabi (oxirgi 50 ta)",
-                        "Oxirgi 1 kun",
-                        "Oxirgi 2 kun",
-                        "Oxirgi 3 kun",
-                        "Oxirgi 5 kun",
-                        "Oxirgi 10 kun",
-                        "Oraliq: dan … gacha",
-                    ];
-                    current-index <=> root.range-index;
+                Card {
+                    SectionTitle { text: "Oyna joylashuvi"; }
+                    Note {
+                        text: root.custom-position
+                            ? "Oyna siz surib qo'ygan joyda ochiladi."
+                            : "Oyna matn kursori yonida, kursor topilmasa ekranning o'ng pastida ochiladi. Boshqa joyga ko'chirish uchun tepasidan ushlab suring.";
+                    }
+                    if root.custom-position : HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: "Joylashuvni tiklash";
+                            clicked => { root.reset-position(); }
+                        }
+                    }
                 }
-                if root.range-index == 6 : VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "Dan (YYYY-MM-DD HH:MM):"; font-size: 11px; color: Palette.foreground; }
-                    LineEdit { text <=> root.custom-from; placeholder-text: "2026-12-01 09:00"; }
-                    Text { text: "Gacha (YYYY-MM-DD HH:MM):"; font-size: 11px; color: Palette.foreground; }
-                    LineEdit { text <=> root.custom-to; placeholder-text: "2026-12-02 18:00"; }
-                }
-                CheckBox {
-                    text: "Windows yonganda avtomatik ishga tushsin";
-                    checked <=> root.autostart;
-                }
-                Text {
-                    text: "Har bir nusxa (matn + HTML/RTF, rasm, fayllar) baribir bazaga yoziladi. Bu sozlama faqat oynada nima ko'rinishini belgilaydi. O'chirish uchun: savatcha tugmasi (Tozalash).";
-                    wrap: word-wrap;
-                    font-size: 11px;
-                    color: Palette.foreground.with-alpha(0.6);
+                Card {
+                    SectionTitle { text: "Ishga tushish"; }
+                    CheckBox {
+                        text: "Windows yonganda avtomatik ishga tushsin";
+                        checked <=> root.autostart;
+                    }
                 }
                 if root.settings-error != "" : Text {
                     text: root.settings-error;
                     wrap: word-wrap;
-                    color: #d13438;
+                    font-size: 13px;
+                    color: Theme.danger;
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -454,6 +649,7 @@ export component AppWindow inherits Window {
                         primary: true;
                         clicked => { root.save-settings(); }
                     }
+                    Rectangle { horizontal-stretch: 1; }
                     Button {
                         text: "Ilovadan chiqish";
                         clicked => { root.quit-app(); }
@@ -462,67 +658,76 @@ export component AppWindow inherits Window {
                 Text {
                     text: root.db-info;
                     wrap: word-wrap;
-                    font-size: 10px;
-                    color: Palette.foreground.with-alpha(0.5);
+                    font-size: 11.5px;
+                    color: Theme.faint;
                 }
-            }
+              }
 
+              // ---- cleanup ----
               VerticalLayout {
                 visible: page == 2;
                 width: parent.width;
                 height: parent.height;
-                spacing: 10px;
+                spacing: 12px;
                 alignment: start;
-                Text {
-                    text: "Bazadan nimani o'chirish kerak:";
-                    color: Palette.foreground;
+                Card {
+                    SectionTitle { text: "Nimani o'chirish kerak"; }
+                    ComboBox {
+                        model: ["Hammasini o'chirish", "Oraliqni o'chirish: dan … gacha"];
+                        current-index <=> root.clear-mode;
+                        selected => { root.clear-confirm = false; }
+                    }
+                    if root.clear-mode == 1 : HorizontalLayout {
+                        spacing: 10px;
+                        Field { label: "Dan"; value <=> root.clear-from; placeholder: "2026-12-01 09:00"; }
+                        Field { label: "Gacha"; value <=> root.clear-to; placeholder: "2026-12-02 18:00"; }
+                    }
+                    Note {
+                        text: root.clear-mode == 0
+                            ? "Barcha nusxalar, pin qilinganlar ham, butunlay o'chadi. Sozlamalar saqlanib qoladi."
+                            : "Shu oraliqda qilingan nusxalar o'chadi. Pin qilinganlar qoladi. Oraliqdan tashqarida ham nusxalangan element qoladi, faqat shu oraliqdagi nusxalari o'chadi.";
+                    }
                 }
-                ComboBox {
-                    model: ["Hammasini o'chirish", "Oraliqni o'chirish: dan … gacha"];
-                    current-index <=> root.clear-mode;
-                    selected => { root.clear-confirm = false; }
-                }
-                if root.clear-mode == 1 : VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "Dan (YYYY-MM-DD HH:MM):"; font-size: 11px; color: Palette.foreground; }
-                    LineEdit { text <=> root.clear-from; placeholder-text: "2026-12-01 09:00"; }
-                    Text { text: "Gacha (YYYY-MM-DD HH:MM):"; font-size: 11px; color: Palette.foreground; }
-                    LineEdit { text <=> root.clear-to; placeholder-text: "2026-12-02 18:00"; }
-                }
-                Text {
-                    text: root.clear-mode == 0
-                        ? "Barcha nusxalar, pin qilinganlar ham, butunlay o'chadi. Sozlamalar saqlanib qoladi."
-                        : "Shu vaqt oralig'ida qilingan nusxalar o'chadi. Pin qilinganlar saqlanib qoladi. Oraliqdan tashqarida ham nusxalangan element qoladi, faqat shu oraliqdagi nusxalari o'chadi.";
-                    wrap: word-wrap;
-                    font-size: 11px;
-                    color: Palette.foreground.with-alpha(0.6);
-                }
-                Text {
-                    text: "Buni qaytarib bo'lmaydi.";
-                    font-size: 11px;
-                    color: #d13438;
+                Rectangle {
+                    border-radius: 12px;
+                    background: Theme.danger.with-alpha(0.1);
+                    border-width: 1px;
+                    border-color: Theme.danger.with-alpha(0.3);
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+                        Text {
+                            text: Glyph.warning;
+                            font-family: "Segoe MDL2 Assets";
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            color: Theme.danger;
+                        }
+                        Text {
+                            text: "Buni qaytarib bo'lmaydi.";
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            color: Theme.danger;
+                        }
+                    }
                 }
                 if !root.clear-confirm : HorizontalLayout {
                     alignment: start;
-                    Button {
+                    DangerButton {
                         text: "O'chirish…";
                         clicked => { root.clear-confirm = true; }
                     }
                 }
-                if root.clear-confirm : VerticalLayout {
-                    spacing: 6px;
-                    Text {
+                if root.clear-confirm : Card {
+                    SectionTitle {
                         text: root.clear-mode == 0 ? "Rostdan ham butun tarix o'chirilsinmi?" : "Rostdan ham shu oraliq o'chirilsinmi?";
                         wrap: word-wrap;
-                        font-weight: 600;
-                        color: Palette.foreground;
                     }
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
-                        Button {
+                        DangerButton {
                             text: "Ha, o'chirilsin";
-                            primary: true;
                             clicked => { root.clear-history(); }
                         }
                         Button {
@@ -534,9 +739,10 @@ export component AppWindow inherits Window {
                 if root.clear-message != "" : Text {
                     text: root.clear-message;
                     wrap: word-wrap;
-                    color: root.clear-error ? #d13438 : Palette.foreground;
+                    font-size: 13px;
+                    color: root.clear-error ? Theme.danger : Theme.text;
                 }
-            }
+              }
             }
         }
     }

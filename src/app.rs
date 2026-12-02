@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{ComponentHandle, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
 
+use crate::placement::{self, Placement};
 use crate::range::{self, Range, DAY_PRESETS};
 use crate::store::{ClipSummary, Store};
 use crate::win::{self, tray::TrayAction};
@@ -29,7 +30,12 @@ struct State {
     /// The popup got keyboard focus at least once since it was shown. If
     /// Windows refused to give it focus we must not auto-hide it.
     had_focus: bool,
+    /// The user is moving the popup by its header; save where it lands.
+    dragging: bool,
 }
+
+/// Settings key of the position the user dragged the popup to ("x,y").
+const POPUP_POS: &str = "popup_pos";
 
 type Shared = Rc<RefCell<State>>;
 
@@ -42,6 +48,10 @@ thread_local! {
 fn lock(store: &Mutex<Store>) -> MutexGuard<'_, Store> {
     store.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// Popup size in logical pixels; keep in sync with AppWindow in ui/app.slint.
+const POPUP_WIDTH: f32 = 420.0;
+const POPUP_HEIGHT: f32 = 600.0;
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -80,6 +90,7 @@ pub fn run() -> Result<()> {
         tool_window_done: false,
         shown_at: Instant::now(),
         had_focus: false,
+        dragging: false,
     }));
     APP.with(|a| *a.borrow_mut() = Some((ui.as_weak(), state.clone())));
 
@@ -104,8 +115,9 @@ pub fn run() -> Result<()> {
     let weak = ui.as_weak();
     win::hook::spawn(move || {
         let target = win::input::foreground();
-        let pos = win::input::caret_or_cursor(target);
-        let _ = weak.upgrade_in_event_loop(move |ui| toggle_popup(&ui, target, pos));
+        let caret = win::input::caret(target);
+        let cursor = win::input::cursor();
+        let _ = weak.upgrade_in_event_loop(move |ui| toggle_popup(&ui, target, caret, cursor));
     });
 
     let tray = win::tray::Tray::new().map_err(|e| crate::log(&format!("tray failed: {e:#}"))).ok();
@@ -118,12 +130,10 @@ pub fn run() -> Result<()> {
         if let Some(action) = tray.as_ref().and_then(|t| t.poll()) {
             match action {
                 TrayAction::Open => {
-                    let pos = win::input::caret_or_cursor(0);
-                    show_popup(&ui, 0, pos);
+                    show_popup(&ui, 0, None, win::input::cursor());
                 }
                 TrayAction::Settings => {
-                    let pos = win::input::caret_or_cursor(0);
-                    show_popup(&ui, 0, pos);
+                    show_popup(&ui, 0, None, win::input::cursor());
                     open_settings(&ui);
                     ui.set_page(1);
                 }
@@ -134,6 +144,11 @@ pub fn run() -> Result<()> {
         }
         if ui.window().is_visible() {
             with_state(|s| {
+                if s.dragging && !win::input::left_button_down() {
+                    s.dragging = false;
+                    let p = ui.window().position();
+                    let _ = lock(&s.store).set_setting(POPUP_POS, &placement::format((p.x, p.y)));
+                }
                 let fg = win::input::foreground();
                 if s.hwnd != 0 && fg == s.hwnd {
                     s.had_focus = true;
@@ -308,6 +323,26 @@ fn install_callbacks(ui: &AppWindow, state: &Shared) {
         refresh(&ui, &mut s);
     });
 
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_start_drag(move || {
+        let mut s = st.borrow_mut();
+        if weak.upgrade().is_some() && s.hwnd != 0 {
+            s.dragging = true;
+            win::input::start_drag(s.hwnd);
+        }
+    });
+
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_reset_position(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = st.borrow();
+        if lock(&s.store).set_setting(POPUP_POS, "").is_ok() {
+            ui.set_custom_position(false);
+        }
+    });
+
     ui.on_quit_app(|| {
         let _ = slint::quit_event_loop();
     });
@@ -336,6 +371,7 @@ fn open_settings(ui: &AppWindow) {
         ui.set_custom_from(range::format_local(from).into());
         ui.set_custom_to(range::format_local(to).into());
         ui.set_autostart(win::autostart::is_enabled());
+        ui.set_custom_position(saved_position(&store).is_some());
         ui.set_settings_error("".into());
         let (clips, copies) = store.counts().unwrap_or_default();
         ui.set_db_info(
@@ -344,30 +380,36 @@ fn open_settings(ui: &AppWindow) {
     });
 }
 
-fn toggle_popup(ui: &AppWindow, target: isize, pos: (i32, i32)) {
+fn saved_position(store: &Store) -> Option<(i32, i32)> {
+    store.setting(POPUP_POS).ok().flatten().and_then(|v| placement::parse(&v))
+}
+
+fn toggle_popup(ui: &AppWindow, target: isize, caret: Option<(i32, i32)>, cursor: (i32, i32)) {
     if ui.window().is_visible() {
         let _ = ui.hide();
     } else {
-        show_popup(ui, target, pos);
+        show_popup(ui, target, caret, cursor);
     }
 }
 
-fn show_popup(ui: &AppWindow, target: isize, (x, y): (i32, i32)) {
-    with_state(|s| {
+fn show_popup(ui: &AppWindow, target: isize, caret: Option<(i32, i32)>, cursor: (i32, i32)) {
+    let saved = with_state(|s| {
         s.target = target;
+        s.dragging = false;
         ui.set_search(SharedString::new());
         ui.set_page(0);
         ui.set_selected(0);
         refresh(ui, s);
+        saved_position(&lock(&s.store))
     });
 
-    // Place next to the caret/cursor, kept inside the monitor's work area.
+    // Where the user dragged it last, else next to the caret, else bottom-right.
     let scale = ui.window().scale_factor();
-    let w = (380.0 * scale) as i32;
-    let h = (500.0 * scale) as i32;
-    let area = win::input::work_area(x, y);
-    let px = x.min(area.right - w).max(area.left);
-    let py = if y + h <= area.bottom { y + 4 } else { (y - h - 24).max(area.top) };
+    let layout = Placement {
+        size: ((POPUP_WIDTH * scale) as i32, (POPUP_HEIGHT * scale) as i32),
+        margin: (8.0 * scale) as i32,
+    };
+    let (px, py) = layout.position(saved, caret, cursor, win::input::work_area);
     ui.window().set_position(PhysicalPosition::new(px, py));
 
     if ui.show().is_err() {
@@ -418,11 +460,11 @@ fn refresh(ui: &AppWindow, s: &mut State) {
 
 fn range_label(range: &Range, searching: bool) -> String {
     if searching {
-        return "butun tarix bo'yicha qidiruv".into();
+        return "Butun tarix bo'yicha qidiruv".into();
     }
     match range {
-        Range::WindowsLike => "oxirgi 50 ta".into(),
-        Range::Days(d) => format!("oxirgi {d} kun"),
+        Range::WindowsLike => "Oxirgi 50 ta element".into(),
+        Range::Days(d) => format!("Oxirgi {d} kun"),
         Range::Custom { from_ms, to_ms } => {
             format!("{} – {}", range::format_local(*from_ms), range::format_local(*to_ms))
         }
@@ -431,7 +473,7 @@ fn range_label(range: &Range, searching: bool) -> String {
 
 fn to_item(r: &ClipSummary, now: i64) -> ClipItem {
     let (preview, meta) = match r.kind.as_str() {
-        "image" => (String::new(), format!("rasm {}×{}", r.width, r.height)),
+        "image" => ("Rasm".to_string(), format!("{}×{} px", r.width, r.height)),
         "files" => {
             let files: Vec<&str> = r.text.lines().collect();
             let names: Vec<&str> = files.iter().map(|f| f.rsplit('\\').next().unwrap_or(f)).collect();

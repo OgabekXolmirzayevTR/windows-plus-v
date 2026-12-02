@@ -3,17 +3,20 @@
 use std::mem::size_of;
 
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
+    GetAsyncKeyState, ReleaseCapture, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowThreadProcessId,
-    IsWindow, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, GUITHREADINFO, GWL_EXSTYLE, SW_HIDE, SW_SHOW,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    IsWindow, PostMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, GUITHREADINFO, GWL_EXSTYLE, HTCAPTION,
+    SW_HIDE, SW_SHOW, WM_NCLBUTTONDOWN, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
+
+use crate::placement::Area;
 
 /// Unassigned virtual key used as a "mask" (same trick AutoHotkey uses).
 const VK_MASK: u16 = 0xE8;
@@ -56,35 +59,60 @@ fn hwnd(h: isize) -> HWND {
     HWND(h as *mut _)
 }
 
-/// Text caret of the focused control in `window` (screen coordinates), else the mouse cursor.
-pub fn caret_or_cursor(window: isize) -> (i32, i32) {
+/// Text caret of the focused control in `window` (screen coordinates, bottom-left
+/// of the caret), if that app exposes one.
+pub fn caret(window: isize) -> Option<(i32, i32)> {
+    if window == 0 {
+        return None;
+    }
     unsafe {
-        if window != 0 {
-            let thread = GetWindowThreadProcessId(hwnd(window), None);
-            let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-            if GetGUIThreadInfo(thread, &mut info).is_ok() && !info.hwndCaret.is_invalid() {
-                let mut p = POINT { x: info.rcCaret.left, y: info.rcCaret.bottom };
-                if ClientToScreen(info.hwndCaret, &mut p).as_bool() && (p.x != 0 || p.y != 0) {
-                    return (p.x, p.y);
-                }
-            }
+        let thread = GetWindowThreadProcessId(hwnd(window), None);
+        let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if GetGUIThreadInfo(thread, &mut info).is_err() || info.hwndCaret.is_invalid() {
+            return None;
         }
-        let mut p = POINT::default();
+        let mut p = POINT { x: info.rcCaret.left, y: info.rcCaret.bottom };
+        (ClientToScreen(info.hwndCaret, &mut p).as_bool() && (p.x != 0 || p.y != 0)).then_some((p.x, p.y))
+    }
+}
+
+/// Mouse cursor position (screen coordinates).
+pub fn cursor() -> (i32, i32) {
+    let mut p = POINT::default();
+    unsafe {
         let _ = GetCursorPos(&mut p);
-        (p.x, p.y)
+    }
+    (p.x, p.y)
+}
+
+pub fn left_button_down() -> bool {
+    unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
+}
+
+/// Starts moving `window` with the mouse, as if its title bar was grabbed.
+pub fn start_drag(window: isize) {
+    if window == 0 {
+        return;
+    }
+    let (x, y) = cursor();
+    let lparam = ((y as u16 as u32) << 16 | x as u16 as u32) as isize;
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = PostMessageW(hwnd(window), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(lparam));
     }
 }
 
 /// Work area (screen minus taskbar) of the monitor containing the point.
-pub fn work_area(x: i32, y: i32) -> RECT {
+pub fn work_area(x: i32, y: i32) -> Area {
     unsafe {
         let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if GetMonitorInfoW(mon, &mut info).as_bool() {
+        let r = if GetMonitorInfoW(mon, &mut info).as_bool() {
             info.rcWork
         } else {
             RECT { left: 0, top: 0, right: 1920, bottom: 1080 }
-        }
+        };
+        Area { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
     }
 }
 

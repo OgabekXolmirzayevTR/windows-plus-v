@@ -3,17 +3,16 @@
 use std::mem::size_of;
 
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, ReleaseCapture, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-    KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowThreadProcessId,
-    IsWindow, PostMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, GUITHREADINFO, GWL_EXSTYLE, HTCAPTION,
-    SW_HIDE, SW_SHOW, WM_NCLBUTTONDOWN, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    IsWindow, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, GUITHREADINFO, GWL_EXSTYLE, SW_HIDE, SW_SHOW,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::placement::Area;
@@ -83,23 +82,6 @@ pub fn cursor() -> (i32, i32) {
         let _ = GetCursorPos(&mut p);
     }
     (p.x, p.y)
-}
-
-pub fn left_button_down() -> bool {
-    unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
-}
-
-/// Starts moving `window` with the mouse, as if its title bar was grabbed.
-pub fn start_drag(window: isize) {
-    if window == 0 {
-        return;
-    }
-    let (x, y) = cursor();
-    let lparam = ((y as u16 as u32) << 16 | x as u16 as u32) as isize;
-    unsafe {
-        let _ = ReleaseCapture();
-        let _ = PostMessageW(hwnd(window), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(lparam));
-    }
 }
 
 /// Work area (screen minus taskbar) of the monitor containing the point.

@@ -367,7 +367,8 @@ export component AppWindow inherits Window {
     callback quit-app();
     callback open-cleanup();
     callback clear-history();
-    callback start-drag();
+    callback drag-by(length, length);
+    callback drag-done();
     callback reset-position();
 
     public function focus-search() {
@@ -416,70 +417,69 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             padding: 14px;
-            padding-top: 6px;
+            padding-top: 12px;
             spacing: 12px;
 
-            // ---- header: grab it to move the popup ----
-            Rectangle {
-              height: 50px;
-              drag := TouchArea {
-                mouse-cursor: MouseCursor.move;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                        root.start-drag();
-                    }
-                }
-              }
-              // Grip: a hint that the window can be dragged.
-              Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: 0px;
-                width: 40px;
-                height: 4px;
-                border-radius: 2px;
-                background: drag.has-hover ? Theme.text.with-alpha(0.35) : Theme.text.with-alpha(0.14);
-                animate background { duration: 120ms; }
-              }
-              HorizontalLayout {
-                y: 10px;
-                width: parent.width;
+            // ---- header: only the logo + title move the popup ----
+            HorizontalLayout {
                 spacing: 10px;
                 height: 40px;
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 34px;
-                        height: 34px;
-                        border-radius: 10px;
-                        background: Theme.accent-gradient;
-                        Text {
-                            text: page == 0 ? Glyph.clipboard : page == 1 ? Glyph.settings : Glyph.delete;
-                            font-family: "Segoe MDL2 Assets";
-                            font-size: 15px;
-                            color: #ffffff;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                Rectangle {
+                  horizontal-stretch: 1;
+                  HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 10px;
+                            background: Theme.accent-gradient;
+                            Text {
+                                text: page == 0 ? Glyph.clipboard : page == 1 ? Glyph.settings : Glyph.delete;
+                                font-family: "Segoe MDL2 Assets";
+                                font-size: 15px;
+                                color: #ffffff;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
                     }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 1px;
-                    horizontal-stretch: 1;
-                    Text {
-                        text: page == 0 ? "Clipboard" : page == 1 ? "Sozlamalar" : "Tozalash";
-                        font-size: 17px;
-                        font-weight: 700;
-                        color: Theme.text;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: page == 0 ? "Clipboard" : page == 1 ? "Sozlamalar" : "Tozalash";
+                            font-size: 17px;
+                            font-weight: 700;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: page == 0 ? root.range-label
+                                : page == 1 ? "Ko'rinish va ishga tushish"
+                                : "Tarixni bazadan o'chirish";
+                            font-size: 12px;
+                            overflow: elide;
+                            color: Theme.muted;
+                        }
                     }
-                    Text {
-                        text: page == 0 ? root.range-label
-                            : page == 1 ? "Ko'rinish va ishga tushish"
-                            : "Tarixni bazadan o'chirish";
-                        font-size: 12px;
-                        overflow: elide;
-                        color: Theme.muted;
+                  }
+                  // Moving the window keeps the pointer at the same spot inside
+                  // it, so (mouse - pressed) is the distance still to move.
+                  TouchArea {
+                    mouse-cursor: MouseCursor.move;
+                    moved => {
+                        if self.pressed {
+                            root.drag-by(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                        }
                     }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                            root.drag-done();
+                        }
+                    }
+                  }
                 }
                 HorizontalLayout {
                     alignment: end;
@@ -509,7 +509,6 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-            }
             }
 
             Rectangle {

@@ -30,8 +30,6 @@ struct State {
     /// The popup got keyboard focus at least once since it was shown. If
     /// Windows refused to give it focus we must not auto-hide it.
     had_focus: bool,
-    /// The user is moving the popup by its header; save where it lands.
-    dragging: bool,
 }
 
 /// Settings key of the position the user dragged the popup to ("x,y").
@@ -90,7 +88,6 @@ pub fn run() -> Result<()> {
         tool_window_done: false,
         shown_at: Instant::now(),
         had_focus: false,
-        dragging: false,
     }));
     APP.with(|a| *a.borrow_mut() = Some((ui.as_weak(), state.clone())));
 
@@ -144,11 +141,6 @@ pub fn run() -> Result<()> {
         }
         if ui.window().is_visible() {
             with_state(|s| {
-                if s.dragging && !win::input::left_button_down() {
-                    s.dragging = false;
-                    let p = ui.window().position();
-                    let _ = lock(&s.store).set_setting(POPUP_POS, &placement::format((p.x, p.y)));
-                }
                 let fg = win::input::foreground();
                 if s.hwnd != 0 && fg == s.hwnd {
                     s.had_focus = true;
@@ -324,12 +316,24 @@ fn install_callbacks(ui: &AppWindow, state: &Shared) {
     });
 
     let weak = ui.as_weak();
+    ui.on_drag_by(move |dx, dy| {
+        let Some(ui) = weak.upgrade() else { return };
+        let scale = ui.window().scale_factor();
+        let p = ui.window().position();
+        ui.window().set_position(PhysicalPosition::new(
+            p.x + (dx * scale).round() as i32,
+            p.y + (dy * scale).round() as i32,
+        ));
+    });
+
+    let weak = ui.as_weak();
     let st = state.clone();
-    ui.on_start_drag(move || {
-        let mut s = st.borrow_mut();
-        if weak.upgrade().is_some() && s.hwnd != 0 {
-            s.dragging = true;
-            win::input::start_drag(s.hwnd);
+    ui.on_drag_done(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = st.borrow();
+        let p = ui.window().position();
+        if lock(&s.store).set_setting(POPUP_POS, &placement::format((p.x, p.y))).is_ok() {
+            ui.set_custom_position(true);
         }
     });
 
@@ -395,7 +399,6 @@ fn toggle_popup(ui: &AppWindow, target: isize, caret: Option<(i32, i32)>, cursor
 fn show_popup(ui: &AppWindow, target: isize, caret: Option<(i32, i32)>, cursor: (i32, i32)) {
     let saved = with_state(|s| {
         s.target = target;
-        s.dragging = false;
         ui.set_search(SharedString::new());
         ui.set_page(0);
         ui.set_selected(0);

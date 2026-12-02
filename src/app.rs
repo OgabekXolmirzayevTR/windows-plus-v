@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -37,6 +37,12 @@ thread_local! {
     static APP: RefCell<Option<(slint::Weak<AppWindow>, Shared)>> = const { RefCell::new(None) };
 }
 
+/// Locks the store. A panic while it was held must not stop every later copy
+/// from being saved, so a poisoned lock is simply taken over.
+fn lock(store: &Mutex<Store>) -> MutexGuard<'_, Store> {
+    store.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -56,10 +62,11 @@ pub fn run() -> Result<()> {
     let db_path = data_dir().join("history.db");
     let store = Arc::new(Mutex::new(Store::open(&db_path).context("open database")?));
     {
-        let s = store.lock().unwrap();
+        let s = lock(&store);
         let first_run = s.setting("autostart_default_applied").ok().flatten().is_none();
         win::autostart::apply_default(first_run);
-        if first_run {
+        // Debug builds skip registration, so they must not use up the "first run".
+        if first_run && !cfg!(debug_assertions) {
             let _ = s.set_setting("autostart_default_applied", "1");
         }
     }
@@ -81,10 +88,7 @@ pub fn run() -> Result<()> {
     // Every copy goes to SQLite, on the listener thread.
     let weak = ui.as_weak();
     win::clipboard::spawn_listener(move |cap| {
-        let res = store
-            .lock()
-            .unwrap()
-            .record(&cap.payload, cap.thumb_png.as_deref(), cap.source_app.as_deref(), now_ms());
+        let res = lock(&store).record(&cap.payload, cap.thumb_png.as_deref(), cap.source_app.as_deref(), now_ms());
         if let Err(e) = res {
             crate::log(&format!("saving clip failed: {e:#}"));
         }
@@ -168,7 +172,7 @@ fn install_callbacks(ui: &AppWindow, state: &Shared) {
         let Some(ui) = weak.upgrade() else { return };
         let s = st.borrow();
         let Some(&id) = s.ids.get(index as usize) else { return };
-        let payload = match s.store.lock().unwrap().payload(id) {
+        let payload = match lock(&s.store).payload(id) {
             Ok(Some(p)) => p,
             _ => return,
         };
@@ -195,7 +199,7 @@ fn install_callbacks(ui: &AppWindow, state: &Shared) {
         let mut s = st.borrow_mut();
         if let Some(&id) = s.ids.get(index as usize) {
             let pinned = ui.get_items().row_data(index as usize).map(|i| i.pinned).unwrap_or(false);
-            let _ = s.store.lock().unwrap().set_pinned(id, !pinned);
+            let _ = lock(&s.store).set_pinned(id, !pinned);
             refresh(&ui, &mut s);
         }
     });
@@ -206,7 +210,7 @@ fn install_callbacks(ui: &AppWindow, state: &Shared) {
         let Some(ui) = weak.upgrade() else { return };
         let mut s = st.borrow_mut();
         if let Some(&id) = s.ids.get(index as usize) {
-            let _ = s.store.lock().unwrap().delete(id);
+            let _ = lock(&s.store).delete(id);
             refresh(&ui, &mut s);
         }
     });
@@ -245,7 +249,7 @@ fn install_callbacks(ui: &AppWindow, state: &Shared) {
             _ => Range::WindowsLike,
         };
         let mut s = st.borrow_mut();
-        if let Err(e) = s.store.lock().unwrap().set_setting("range", &range.to_string()) {
+        if let Err(e) = lock(&s.store).set_setting("range", &range.to_string()) {
             ui.set_settings_error(format!("Saqlab bo'lmadi: {e}").into());
             return;
         }
@@ -260,14 +264,68 @@ fn install_callbacks(ui: &AppWindow, state: &Shared) {
         refresh(&ui, &mut s);
     });
 
+    let weak = ui.as_weak();
+    ui.on_open_cleanup(move || {
+        if let Some(ui) = weak.upgrade() {
+            open_cleanup(&ui);
+        }
+    });
+
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_clear_history(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut s = st.borrow_mut();
+        let result = if ui.get_clear_mode() == 0 {
+            lock(&s.store).delete_all().map(|_| "Butun tarix o'chirildi.".to_string())
+        } else {
+            let from = range::parse_local(&ui.get_clear_from(), false);
+            let to = range::parse_local(&ui.get_clear_to(), true);
+            let (Some(from), Some(to)) = (from, to) else {
+                ui.set_clear_confirm(false);
+                ui.set_clear_error(true);
+                ui.set_clear_message(
+                    "Sanani YYYY-MM-DD HH:MM ko'rinishida yozing, masalan 2026-12-01 09:00".into(),
+                );
+                return;
+            };
+            lock(&s.store)
+                .delete_range(from, to)
+                .map(|n| format!("Oraliqdagi nusxalar o'chirildi ({n} ta element butunlay o'chdi)."))
+        };
+        ui.set_clear_confirm(false);
+        match result {
+            Ok(msg) => {
+                ui.set_clear_error(false);
+                ui.set_clear_message(msg.into());
+            }
+            Err(e) => {
+                crate::log(&format!("clearing history failed: {e:#}"));
+                ui.set_clear_error(true);
+                ui.set_clear_message(format!("O'chirib bo'lmadi: {e}").into());
+            }
+        }
+        refresh(&ui, &mut s);
+    });
+
     ui.on_quit_app(|| {
         let _ = slint::quit_event_loop();
     });
 }
 
+fn open_cleanup(ui: &AppWindow) {
+    let now = now_ms();
+    ui.set_clear_mode(0);
+    ui.set_clear_confirm(false);
+    ui.set_clear_error(false);
+    ui.set_clear_message("".into());
+    ui.set_clear_from(range::format_local(now - 3_600_000).into());
+    ui.set_clear_to(range::format_local(now).into());
+}
+
 fn open_settings(ui: &AppWindow) {
     with_state(|s| {
-        let store = s.store.lock().unwrap();
+        let store = lock(&s.store);
         let range = store.range();
         ui.set_range_index(range.combo_index());
         let now = now_ms();
@@ -340,7 +398,7 @@ fn refresh(ui: &AppWindow, s: &mut State) {
     let search = ui.get_search();
     let now = now_ms();
     let (range, rows) = {
-        let store = s.store.lock().unwrap();
+        let store = lock(&s.store);
         let range = store.range();
         let rows = store.list(&range, &search, now).unwrap_or_else(|e| {
             crate::log(&format!("list failed: {e:#}"));
@@ -363,7 +421,7 @@ fn range_label(range: &Range, searching: bool) -> String {
         return "butun tarix bo'yicha qidiruv".into();
     }
     match range {
-        Range::WindowsLike => "oxirgi 25 ta".into(),
+        Range::WindowsLike => "oxirgi 50 ta".into(),
         Range::Days(d) => format!("oxirgi {d} kun"),
         Range::Custom { from_ms, to_ms } => {
             format!("{} – {}", range::format_local(*from_ms), range::format_local(*to_ms))

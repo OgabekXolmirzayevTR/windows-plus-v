@@ -7,19 +7,21 @@ uchun ishlaydi.
 ## Imkoniyatlar
 
 - **Win+V** bosilganda Windows paneli emas, shu ilova ochiladi (kursor/caret yonida).
-- Har bir nusxa (Ctrl+C) **SQLite** bazaga yoziladi: matn (HTML bilan), rasm (PNG), fayllar ro'yxati.
+- Har bir nusxa (Ctrl+C) **SQLite** bazaga yoziladi: matn (HTML va RTF versiyalari bilan), rasm (PNG), fayllar ro'yxati.
+  Boshqa formatlar (audio, ilovalarning ichki formatlari) saqlanmaydi.
   Bir xil narsa qayta nusxalansa, element bitta qoladi, lekin har bir nusxa `copy_events` jadvalida alohida saqlanadi.
 - Element ustiga bosish yoki **Enter** — tanlangan narsa clipboard'ga qo'yiladi va oldingi oynaga avtomatik joylashtiriladi (Ctrl+V).
 - Qidiruv butun tarix bo'yicha ishlaydi.
 - Pin qilish va o'chirish (masalan, nusxalangan parolni).
-- Parol menejerlari "tarixga qo'shmang" deb belgilagan nusxalar saqlanmaydi.
+- **Hamma** nusxa saqlanadi, parol menejerlari "tarixga qo'shmang" deb belgilaganlari ham. Keraksizini qo'lda yoki *Tozalash* sahifasidan o'chiring.
+- **Tozalash** (savatcha tugmasi): butun tarixni yoki dan–gacha (sana + vaqt) oralig'idagi nusxalarni o'chirish. Tasdiqlash so'raladi; o'chirilgandan keyin baza fayli ham siqiladi (VACUUM), ya'ni ma'lumot diskda qolmaydi.
 - Tray ikonka: Ochish, Sozlamalar, Chiqish.
 
 ### Sozlamalar: oynada nima ko'rinadi
 
 | Variant | Nima ko'rinadi |
 |---|---|
-| **Windows kabi** (standart) | oxirgi 25 ta element + pin qilinganlar |
+| **Windows kabi** (standart) | oxirgi 50 ta element + pin qilinganlar |
 | Oxirgi 1 / 2 / 3 / 5 / 10 kun | shu muddatda nusxalanganlar + pin qilinganlar |
 | Oraliq: dan … gacha | ikki sana/vaqt orasida nusxalanganlar + pin qilinganlar |
 
@@ -32,7 +34,7 @@ Birinchi ishga tushirilganda ilova o'zini **Startup apps** ro'yxatiga qo'shadi
 yoqilishi bilan ishlay boshlaydi. U *Sozlamalar > Ilovalar > Ishga tushirish* va
 Task Manager'dagi "Startup apps" ro'yxatida ko'rinadi. O'chirish kerak bo'lsa,
 ilova sozlamalaridagi belgini olib tashlang yoki o'sha ro'yxatlardan o'chiring;
-ilova keyin uni o'zi qayta yoqmaydi.
+ilova keyin uni o'zi qayta yoqmaydi. `cargo run` (debug build) startup ro'yxatiga o'zini avtomatik yozmaydi.
 
 ### Maxfiylik: hamma narsa lokal
 

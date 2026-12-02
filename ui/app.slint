@@ -105,7 +105,7 @@ export component AppWindow inherits Window {
     in property <[ClipItem]> items;
     in-out property <int> selected: 0;
     in-out property <string> search;
-    in-out property <int> page: 0;         // 0 = history, 1 = settings
+    in-out property <int> page: 0;         // 0 = history, 1 = settings, 2 = cleanup
     in property <string> range-label;
 
     // Settings
@@ -116,6 +116,14 @@ export component AppWindow inherits Window {
     in property <string> settings-error;
     in property <string> db-info;
 
+    // Cleanup (separate page)
+    in-out property <int> clear-mode: 0;   // 0 = everything, 1 = from … to
+    in-out property <string> clear-from;
+    in-out property <string> clear-to;
+    in-out property <bool> clear-confirm;  // second step: "are you sure?"
+    in property <string> clear-message;
+    in property <bool> clear-error;
+
     callback search-edited(string);
     callback paste(int);
     callback toggle-pin(int);
@@ -124,6 +132,8 @@ export component AppWindow inherits Window {
     callback save-settings();
     callback open-settings();
     callback quit-app();
+    callback open-cleanup();
+    callback clear-history();
 
     public function focus-search() {
         search-box.focus();
@@ -152,7 +162,7 @@ export component AppWindow inherits Window {
     FocusScope {
         capture-key-pressed(event) => {
             if event.text == Key.Escape {
-                if page == 1 { page = 0; } else { root.hide-popup(); }
+                if page != 0 { page = 0; } else { root.hide-popup(); }
                 return accept;
             }
             if page != 0 { return reject; }
@@ -176,7 +186,7 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 spacing: 6px;
                 Text {
-                    text: page == 0 ? "Clipboard" : "Sozlamalar";
+                    text: page == 0 ? "Clipboard" : page == 1 ? "Sozlamalar" : "Tozalash";
                     font-size: 16px;
                     font-weight: 600;
                     vertical-alignment: center;
@@ -188,6 +198,10 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                     color: Palette.foreground.with-alpha(0.6);
                     horizontal-stretch: 1;
+                }
+                if page == 0 : IconButton {
+                    glyph: "\u{E74D}"; // trash: open the cleanup page
+                    clicked => { root.open-cleanup(); page = 2; }
                 }
                 IconButton {
                     glyph: page == 0 ? "\u{E713}" : "\u{E72B}";
@@ -252,7 +266,7 @@ export component AppWindow inherits Window {
                 }
                 ComboBox {
                     model: [
-                        "Windows kabi (oxirgi 25 ta)",
+                        "Windows kabi (oxirgi 50 ta)",
                         "Oxirgi 1 kun",
                         "Oxirgi 2 kun",
                         "Oxirgi 3 kun",
@@ -274,7 +288,7 @@ export component AppWindow inherits Window {
                     checked <=> root.autostart;
                 }
                 Text {
-                    text: "Har bir nusxa (matn, rasm, fayllar) baribir bazaga yoziladi. Bu sozlama faqat oynada nima ko'rinishini belgilaydi.";
+                    text: "Har bir nusxa (matn + HTML/RTF, rasm, fayllar) baribir bazaga yoziladi. Bu sozlama faqat oynada nima ko'rinishini belgilaydi. O'chirish uchun: savatcha tugmasi (Tozalash).";
                     wrap: word-wrap;
                     font-size: 11px;
                     color: Palette.foreground.with-alpha(0.6);
@@ -301,6 +315,77 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                     font-size: 10px;
                     color: Palette.foreground.with-alpha(0.5);
+                }
+            }
+
+              VerticalLayout {
+                visible: page == 2;
+                width: parent.width;
+                height: parent.height;
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: "Bazadan nimani o'chirish kerak:";
+                    color: Palette.foreground;
+                }
+                ComboBox {
+                    model: ["Hammasini o'chirish", "Oraliqni o'chirish: dan … gacha"];
+                    current-index <=> root.clear-mode;
+                    selected => { root.clear-confirm = false; }
+                }
+                if root.clear-mode == 1 : VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Dan (YYYY-MM-DD HH:MM):"; font-size: 11px; color: Palette.foreground; }
+                    LineEdit { text <=> root.clear-from; placeholder-text: "2026-12-01 09:00"; }
+                    Text { text: "Gacha (YYYY-MM-DD HH:MM):"; font-size: 11px; color: Palette.foreground; }
+                    LineEdit { text <=> root.clear-to; placeholder-text: "2026-12-02 18:00"; }
+                }
+                Text {
+                    text: root.clear-mode == 0
+                        ? "Barcha nusxalar, pin qilinganlar ham, butunlay o'chadi. Sozlamalar saqlanib qoladi."
+                        : "Shu vaqt oralig'ida qilingan nusxalar o'chadi. Pin qilinganlar saqlanib qoladi. Oraliqdan tashqarida ham nusxalangan element qoladi, faqat shu oraliqdagi nusxalari o'chadi.";
+                    wrap: word-wrap;
+                    font-size: 11px;
+                    color: Palette.foreground.with-alpha(0.6);
+                }
+                Text {
+                    text: "Buni qaytarib bo'lmaydi.";
+                    font-size: 11px;
+                    color: #d13438;
+                }
+                if !root.clear-confirm : HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: "O'chirish…";
+                        clicked => { root.clear-confirm = true; }
+                    }
+                }
+                if root.clear-confirm : VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: root.clear-mode == 0 ? "Rostdan ham butun tarix o'chirilsinmi?" : "Rostdan ham shu oraliq o'chirilsinmi?";
+                        wrap: word-wrap;
+                        font-weight: 600;
+                        color: Palette.foreground;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Button {
+                            text: "Ha, o'chirilsin";
+                            primary: true;
+                            clicked => { root.clear-history(); }
+                        }
+                        Button {
+                            text: "Bekor qilish";
+                            clicked => { root.clear-confirm = false; }
+                        }
+                    }
+                }
+                if root.clear-message != "" : Text {
+                    text: root.clear-message;
+                    wrap: word-wrap;
+                    color: root.clear-error ? #d13438 : Palette.foreground;
                 }
             }
             }

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chrono::{Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone};
+use chrono::{Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 
 pub const DAY_PRESETS: [u32; 5] = [1, 2, 3, 5, 10];
 pub const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M";
@@ -43,7 +43,8 @@ impl Range {
     }
 
     /// Index in the Settings combo box:
-    /// 0 = like Windows, 1..=5 = day presets, 6 = custom, 7 = other day count.
+    /// 0 = like Windows, 1..=5 = day presets, 6 = custom.
+    /// A day count that is not a preset (only possible by editing the DB) shows as 1 day.
     pub fn combo_index(&self) -> i32 {
         match *self {
             Range::WindowsLike => 0,
@@ -68,17 +69,23 @@ impl fmt::Display for Range {
 }
 
 /// Parse "YYYY-MM-DD HH:MM" (or just "YYYY-MM-DD") in local time.
-/// A bare date means the start of that day, or its end when `end_of_day` is set.
-pub fn parse_local(s: &str, end_of_day: bool) -> Option<i64> {
+/// A bare date means the start of that day; with `end` set it means the end of
+/// that day, and "HH:MM" means the end of that minute (so "to 18:00" includes
+/// everything copied at 18:00:xx).
+pub fn parse_local(s: &str, end: bool) -> Option<i64> {
     let s = s.trim();
-    let naive = NaiveDateTime::parse_from_str(s, DATETIME_FORMAT).ok().or_else(|| {
-        let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
-        if end_of_day {
-            d.and_hms_milli_opt(23, 59, 59, 999)
-        } else {
-            d.and_hms_opt(0, 0, 0)
+    let naive = match NaiveDateTime::parse_from_str(s, DATETIME_FORMAT) {
+        Ok(t) if end => t.with_second(59)?.with_nanosecond(999_000_000)?,
+        Ok(t) => t,
+        Err(_) => {
+            let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
+            if end {
+                d.and_hms_milli_opt(23, 59, 59, 999)?
+            } else {
+                d.and_hms_opt(0, 0, 0)?
+            }
         }
-    })?;
+    };
     match Local.from_local_datetime(&naive) {
         LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Some(t.timestamp_millis()),
         LocalResult::None => None,
@@ -145,6 +152,8 @@ mod tests {
         let c = parse_local("2026-12-01 10:30", false).unwrap();
         assert!(a < c && c < b);
         assert_eq!(format_local(c), "2026-12-01 10:30");
+        let c_end = parse_local("2026-12-01 10:30", true).unwrap();
+        assert_eq!(c_end - c, 59_999);
         assert!(parse_local("01.12.2026", false).is_none());
     }
 

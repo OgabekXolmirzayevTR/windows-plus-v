@@ -3,7 +3,8 @@
 //! Every copy is written to the database: the content itself is stored once in
 //! `clips` (deduplicated by hash) and each individual copy is logged as a row in
 //! `copy_events`. Nothing is deleted automatically; the time range in Settings
-//! only controls what the popup shows.
+//! only controls what the popup shows. The user can wipe everything, or a
+//! date/time interval, from the separate "Tozalash" page.
 
 use std::path::Path;
 
@@ -16,7 +17,8 @@ use crate::range::Range;
 /// What was on the clipboard.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Payload {
-    Text { text: String, html: Option<String> },
+    /// Plain text, plus the HTML / RTF versions when the source app offered them.
+    Text { text: String, html: Option<String>, rtf: Option<Vec<u8>> },
     Image { png: Vec<u8>, width: u32, height: u32 },
     Files(Vec<String>),
 }
@@ -74,6 +76,7 @@ CREATE TABLE IF NOT EXISTS clips (
     kind            TEXT    NOT NULL,          -- text | image | files
     text            TEXT,                      -- text, or file paths joined by '\n'
     html            TEXT,
+    rtf             BLOB,
     image_png       BLOB,
     thumb_png       BLOB,
     width           INTEGER NOT NULL DEFAULT 0,
@@ -101,9 +104,12 @@ CREATE TABLE IF NOT EXISTS settings (
 const SUMMARY_COLS: &str =
     "c.id, c.kind, COALESCE(c.text, ''), c.thumb_png, c.width, c.height, c.last_copied_at, c.copy_count, c.pinned";
 
-/// How many unpinned items the "like Windows" mode shows (Windows keeps 25).
-pub const WINDOWS_LIKE_LIMIT: i64 = 25;
+/// How many unpinned items the default ("like Windows") view shows.
+/// Native Win+V keeps 25; we show 50.
+const RECENT_LIMIT: i64 = 50;
 const MAX_ROWS: i64 = 500;
+/// The same content arriving again within this many ms is the same copy.
+const ECHO_MS: i64 = 500;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -123,6 +129,13 @@ impl Store {
 
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        // Databases created before RTF support lack the column.
+        let has_rtf = conn
+            .prepare("SELECT 1 FROM pragma_table_info('clips') WHERE name = 'rtf'")?
+            .exists([])?;
+        if !has_rtf {
+            conn.execute_batch("ALTER TABLE clips ADD COLUMN rtf BLOB")?;
+        }
         Ok(Self { conn })
     }
 
@@ -136,11 +149,16 @@ impl Store {
     ) -> Result<i64> {
         let hash = payload.hash();
         let tx = self.conn.transaction()?;
-        let existing: Option<i64> = tx
-            .query_row("SELECT id FROM clips WHERE hash = ?1", [&hash], |r| r.get(0))
+        let existing: Option<(i64, i64)> = tx
+            .query_row("SELECT id, last_copied_at FROM clips WHERE hash = ?1", [&hash], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?;
         let id = match existing {
-            Some(id) => {
+            // OLE apps (Chrome, Office, .NET) often trigger two clipboard
+            // updates for one copy (set + flush): count it once.
+            Some((id, last)) if (0..ECHO_MS).contains(&(now_ms - last)) => return Ok(id),
+            Some((id, _)) => {
                 tx.execute(
                     "UPDATE clips SET last_copied_at = ?2, copy_count = copy_count + 1 WHERE id = ?1",
                     params![id, now_ms],
@@ -148,18 +166,20 @@ impl Store {
                 id
             }
             None => {
-                let (text, html, png, w, h) = match payload {
-                    Payload::Text { text, html } => (Some(text.clone()), html.clone(), None, 0, 0),
-                    Payload::Image { png, width, height } => {
-                        (None, None, Some(png.as_slice()), *width, *height)
+                let (text, html, rtf, png, w, h) = match payload {
+                    Payload::Text { text, html, rtf } => {
+                        (Some(text.clone()), html.clone(), rtf.as_deref(), None, 0, 0)
                     }
-                    Payload::Files(files) => (Some(files.join("\n")), None, None, 0, 0),
+                    Payload::Image { png, width, height } => {
+                        (None, None, None, Some(png.as_slice()), *width, *height)
+                    }
+                    Payload::Files(files) => (Some(files.join("\n")), None, None, None, 0, 0),
                 };
                 tx.execute(
-                    "INSERT INTO clips (hash, kind, text, html, image_png, thumb_png, width, height,
+                    "INSERT INTO clips (hash, kind, text, html, rtf, image_png, thumb_png, width, height,
                                         first_copied_at, last_copied_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-                    params![hash, payload.kind(), text, html, png, thumb_png, w, h, now_ms],
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                    params![hash, payload.kind(), text, html, rtf, png, thumb_png, w, h, now_ms],
                 )?;
                 tx.last_insert_rowid()
             }
@@ -190,7 +210,7 @@ impl Store {
                     "SELECT * FROM (SELECT {SUMMARY_COLS} FROM clips c WHERE c.pinned = 1)
                      UNION ALL
                      SELECT * FROM (SELECT {SUMMARY_COLS} FROM clips c WHERE c.pinned = 0
-                                    ORDER BY c.last_copied_at DESC LIMIT {WINDOWS_LIKE_LIMIT})
+                                    ORDER BY c.last_copied_at DESC LIMIT {RECENT_LIMIT})
                      ORDER BY 9 DESC, 7 DESC"
                 );
                 self.query(&sql, [])
@@ -231,7 +251,7 @@ impl Store {
     pub fn payload(&self, id: i64) -> Result<Option<Payload>> {
         self.conn
             .query_row(
-                "SELECT kind, text, html, image_png, width, height FROM clips WHERE id = ?1",
+                "SELECT kind, text, html, image_png, width, height, rtf FROM clips WHERE id = ?1",
                 [id],
                 |r| {
                     let kind: String = r.get(0)?;
@@ -245,7 +265,7 @@ impl Store {
                         "files" => Payload::Files(
                             text.unwrap_or_default().lines().map(str::to_owned).collect(),
                         ),
-                        _ => Payload::Text { text: text.unwrap_or_default(), html: r.get(2)? },
+                        _ => Payload::Text { text: text.unwrap_or_default(), html: r.get(2)?, rtf: r.get(6)? },
                     })
                 },
             )
@@ -263,6 +283,67 @@ impl Store {
     pub fn delete(&self, id: i64) -> Result<()> {
         self.conn.execute("DELETE FROM clips WHERE id = ?1", [id])?;
         Ok(())
+    }
+
+    /// Wipes the whole history, pinned items included. Settings are kept.
+    pub fn delete_all(&mut self) -> Result<()> {
+        self.conn.execute_batch("DELETE FROM copy_events; DELETE FROM clips;")?;
+        self.compact();
+        Ok(())
+    }
+
+    /// Deletes every copy made between `from_ms` and `to_ms` (inclusive).
+    /// An item disappears once none of its copies are left; an item also
+    /// copied outside the interval stays, with its count and times updated.
+    /// Pinned items are kept. Returns how many items were removed.
+    pub fn delete_range(&mut self, from_ms: i64, to_ms: i64) -> Result<usize> {
+        let (from, to) = (from_ms.min(to_ms), from_ms.max(to_ms));
+        let tx = self.conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS touched (id INTEGER PRIMARY KEY);
+             DELETE FROM temp.touched;",
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO temp.touched
+             SELECT e.clip_id FROM copy_events e JOIN clips c ON c.id = e.clip_id
+             WHERE c.pinned = 0 AND e.copied_at BETWEEN ?1 AND ?2",
+            params![from, to],
+        )?;
+        tx.execute(
+            "DELETE FROM copy_events WHERE copied_at BETWEEN ?1 AND ?2
+               AND clip_id IN (SELECT id FROM temp.touched)",
+            params![from, to],
+        )?;
+        let removed = tx.execute(
+            "DELETE FROM clips WHERE id IN (SELECT id FROM temp.touched)
+               AND NOT EXISTS (SELECT 1 FROM copy_events e WHERE e.clip_id = clips.id)",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE clips SET
+                copy_count      = (SELECT COUNT(*) FROM copy_events e WHERE e.clip_id = clips.id),
+                first_copied_at = (SELECT MIN(copied_at) FROM copy_events e WHERE e.clip_id = clips.id),
+                last_copied_at  = (SELECT MAX(copied_at) FROM copy_events e WHERE e.clip_id = clips.id)
+             WHERE id IN (SELECT id FROM temp.touched)",
+            [],
+        )?;
+        tx.execute("DELETE FROM temp.touched", [])?;
+        tx.commit()?;
+        self.compact();
+        Ok(removed)
+    }
+
+    /// Rewrites the file so deleted content does not linger in free pages or the WAL.
+    fn compact(&self) {
+        if let Err(e) = self
+            .conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+        {
+            #[cfg(windows)]
+            crate::log(&format!("compacting database failed: {e}"));
+            #[cfg(not(windows))]
+            let _ = e;
+        }
     }
 
     /// (number of distinct items, number of copy events)
@@ -305,7 +386,7 @@ mod tests {
     const DAY: i64 = 86_400_000;
 
     fn text(s: &str) -> Payload {
-        Payload::Text { text: s.into(), html: None }
+        Payload::Text { text: s.into(), html: None, rtf: None }
     }
 
     #[test]
@@ -334,17 +415,17 @@ mod tests {
     }
 
     #[test]
-    fn windows_like_shows_last_25_plus_pinned() {
+    fn windows_like_shows_last_50_plus_pinned() {
         let mut s = Store::open_in_memory().unwrap();
         let first = s.record(&text("0"), None, None, 0).unwrap();
         s.set_pinned(first, true).unwrap();
-        for i in 1..40 {
+        for i in 1..80 {
             s.record(&text(&i.to_string()), None, None, i).unwrap();
         }
         let list = s.list(&Range::WindowsLike, "", 100).unwrap();
-        assert_eq!(list.len(), 26);
+        assert_eq!(list.len(), 51);
         assert!(list[0].pinned);
-        assert_eq!(list[1].text, "39");
+        assert_eq!(list[1].text, "79");
     }
 
     #[test]
@@ -379,5 +460,69 @@ mod tests {
         assert_eq!(s.range(), Range::WindowsLike);
         s.set_setting("range", &Range::Days(3).to_string()).unwrap();
         assert_eq!(s.range(), Range::Days(3));
+    }
+
+    #[test]
+    fn double_notification_for_one_copy_counts_once() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.record(&text("a"), None, None, 10_000).unwrap();
+        s.record(&text("a"), None, None, 10_200).unwrap();
+        assert_eq!(s.counts().unwrap(), (1, 1));
+        s.record(&text("a"), None, None, 11_000).unwrap();
+        assert_eq!(s.counts().unwrap(), (1, 2));
+    }
+
+    #[test]
+    fn stores_html_and_rtf_with_text() {
+        let mut s = Store::open_in_memory().unwrap();
+        let p = Payload::Text {
+            text: "salom".into(),
+            html: Some("<b>salom</b>".into()),
+            rtf: Some(b"{\\rtf1 salom}".to_vec()),
+        };
+        let id = s.record(&p, None, None, 1).unwrap();
+        assert_eq!(s.payload(id).unwrap().unwrap(), p);
+    }
+
+    #[test]
+    fn delete_all_wipes_everything_including_pinned() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.record(&text("a"), None, None, 1).unwrap();
+        s.set_pinned(id, true).unwrap();
+        s.record(&text("b"), None, None, 2).unwrap();
+        s.set_setting("range", "days:3").unwrap();
+        s.delete_all().unwrap();
+        assert_eq!(s.counts().unwrap(), (0, 0));
+        assert_eq!(s.range(), Range::Days(3));
+    }
+
+    #[test]
+    fn delete_range_removes_only_copies_inside_it() {
+        let mut s = Store::open_in_memory().unwrap();
+        let only_inside = s.record(&text("inside"), None, None, 5 * DAY).unwrap();
+        let both = s.record(&text("both"), None, None, DAY).unwrap();
+        s.record(&text("both"), None, None, 5 * DAY).unwrap();
+        let outside = s.record(&text("outside"), None, None, 9 * DAY).unwrap();
+        let pinned = s.record(&text("pinned"), None, None, 5 * DAY).unwrap();
+        s.set_pinned(pinned, true).unwrap();
+
+        let removed = s.delete_range(4 * DAY, 6 * DAY).unwrap();
+        assert_eq!(removed, 1);
+        assert!(s.payload(only_inside).unwrap().is_none());
+        assert!(s.payload(outside).unwrap().is_some());
+        assert!(s.payload(pinned).unwrap().is_some());
+        let row = s.list(&Range::WindowsLike, "both", 0).unwrap();
+        assert_eq!(row[0].id, both);
+        assert_eq!(row[0].copy_count, 1);
+        assert_eq!(row[0].last_copied_at, DAY);
+        assert_eq!(s.counts().unwrap(), (3, 3));
+    }
+
+    #[test]
+    fn old_database_gets_rtf_column() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&SCHEMA.replace("    rtf             BLOB,\n", "")).unwrap();
+        let mut s = Store::init(conn).unwrap();
+        s.record(&text("x"), None, None, 1).unwrap();
     }
 }

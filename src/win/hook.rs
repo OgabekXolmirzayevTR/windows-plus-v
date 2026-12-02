@@ -20,8 +20,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const VK_V: u32 = 0x56;
 
-static LWIN_DOWN: AtomicBool = AtomicBool::new(false);
-static RWIN_DOWN: AtomicBool = AtomicBool::new(false);
 /// We swallowed a V key-down, so its key-up must be swallowed too.
 static V_SWALLOWED: AtomicBool = AtomicBool::new(false);
 static ON_WIN_V: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -59,14 +57,14 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
 
-        if !injected {
-            if kb.vkCode == VK_LWIN.0 as u32 {
-                LWIN_DOWN.store(down, Ordering::SeqCst);
-            } else if kb.vkCode == VK_RWIN.0 as u32 {
-                RWIN_DOWN.store(down, Ordering::SeqCst);
-            } else if kb.vkCode == VK_V {
-                let win = LWIN_DOWN.load(Ordering::SeqCst) || RWIN_DOWN.load(Ordering::SeqCst);
-                if down && win && !pressed(VK_CONTROL) && !pressed(VK_MENU) && !pressed(VK_SHIFT) {
+        if !injected && kb.vkCode == VK_V {
+            if down {
+                // Ask Windows whether Win is physically held right now. Tracking
+                // Win up/down ourselves goes wrong when a key-up never reaches
+                // us (e.g. Win+L: the release happens on the lock screen), and
+                // then every plain "v" typed afterwards opened the popup.
+                let win = pressed(VK_LWIN) || pressed(VK_RWIN);
+                if win && !pressed(VK_CONTROL) && !pressed(VK_MENU) && !pressed(VK_SHIFT) {
                     // Ignore auto-repeat while the keys are held.
                     if !V_SWALLOWED.swap(true, Ordering::SeqCst) {
                         // Stops the Start menu from opening when Win is released.
@@ -77,9 +75,10 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                     }
                     return LRESULT(1);
                 }
-                if up && V_SWALLOWED.swap(false, Ordering::SeqCst) {
-                    return LRESULT(1);
-                }
+                // A plain V: forget any swallowed key-up we never saw.
+                V_SWALLOWED.store(false, Ordering::SeqCst);
+            } else if up && V_SWALLOWED.swap(false, Ordering::SeqCst) {
+                return LRESULT(1);
             }
         }
     }

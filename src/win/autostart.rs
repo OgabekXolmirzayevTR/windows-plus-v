@@ -55,7 +55,13 @@ pub fn set_enabled(enabled: bool) -> Result<()> {
 /// On first launch, register as a startup app (the user wants it on by default).
 /// Later launches only refresh the path in case the exe was moved, and never
 /// turn it back on if the user switched it off.
+///
+/// Debug builds (`cargo run`) never touch the startup list on their own, so
+/// developing the app does not register `target\debug\winplusv.exe`.
 pub fn apply_default(first_run: bool) {
+    if cfg!(debug_assertions) {
+        return;
+    }
     let result = if first_run || is_enabled() { set_enabled(true) } else { Ok(()) };
     if let Err(e) = result {
         crate::log(&format!("autostart registration failed: {e:#}"));

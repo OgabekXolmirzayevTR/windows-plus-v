@@ -109,25 +109,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+fn open_clipboard() -> Result<Clipboard> {
+    Clipboard::new_attempts(20).map_err(|e| anyhow!("open clipboard: {e}"))
+}
+
 fn format_present(name: &str) -> Option<u32> {
     raw::register_format(name).map(|f| f.get()).filter(|f| raw::is_format_avail(*f))
 }
 
-/// Reads the current clipboard. `Ok(None)` means "nothing we keep"
-/// (empty, unsupported format, or the app asked to stay out of history,
-/// e.g. password managers).
-fn read() -> Result<Option<Payload>> {
-    let _clip = Clipboard::new_attempts(20).map_err(|e| anyhow!("open clipboard: {e}"))?;
+/// Registered clipboard format name for RTF (Word, WordPad, Outlook, ...).
+const RTF_FORMAT: &str = "Rich Text Format";
 
-    if format_present("ExcludeClipboardContentFromMonitorProcessing").is_some() {
-        return Ok(None);
-    }
-    if let Some(f) = format_present("CanIncludeInClipboardHistory") {
-        let mut v = Vec::new();
-        if raw::get_vec(f, &mut v).is_ok() && v.len() >= 4 && u32::from_le_bytes([v[0], v[1], v[2], v[3]]) == 0 {
-            return Ok(None);
-        }
-    }
+/// Reads the current clipboard. Kept formats: file lists, text (with its
+/// HTML and RTF versions), images. `Ok(None)` means none of those is present.
+///
+/// Every copy is kept, including ones that apps such as password managers
+/// mark "do not add to history" (the user asked for that); they can be
+/// removed by hand or from the "Tozalash" page.
+fn read() -> Result<Option<Payload>> {
+    let _clip = open_clipboard()?;
 
     if raw::is_format_avail(formats::CF_HDROP) {
         let mut files: Vec<String> = Vec::new();
@@ -146,7 +146,11 @@ fn read() -> Result<Option<Payload>> {
                 let mut s = String::new();
                 h.read_clipboard(&mut s).ok().map(|_| s)
             });
-            return Ok(Some(Payload::Text { text, html }));
+            let rtf = format_present(RTF_FORMAT).and_then(|f| {
+                let mut v = Vec::new();
+                raw::get_vec(f, &mut v).ok().filter(|_| !v.is_empty()).map(|_| v)
+            });
+            return Ok(Some(Payload::Text { text, html, rtf }));
         }
     }
 
@@ -186,13 +190,16 @@ fn read_image() -> Result<Option<Payload>> {
 /// Puts a history item back on the clipboard.
 pub fn write(payload: &Payload) -> Result<()> {
     {
-        let _clip = Clipboard::new_attempts(20).map_err(|e| anyhow!("open clipboard: {e}"))?;
+        let _clip = open_clipboard()?;
         raw::empty().map_err(|e| anyhow!("empty clipboard: {e}"))?;
         match payload {
-            Payload::Text { text, html } => {
+            Payload::Text { text, html, rtf } => {
                 raw::set_string_with(text, NoClear).map_err(|e| anyhow!("set text: {e}"))?;
                 if let (Some(html), Some(f)) = (html, formats::Html::new()) {
                     let _ = raw::set_html_with(f.code(), html, NoClear);
+                }
+                if let (Some(rtf), Some(f)) = (rtf, raw::register_format(RTF_FORMAT)) {
+                    let _ = raw::set_without_clear(f.get(), rtf);
                 }
             }
             Payload::Image { png, .. } => {

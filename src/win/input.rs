@@ -2,6 +2,7 @@
 
 use std::mem::size_of;
 
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -120,5 +121,14 @@ pub fn make_tool_window(window: isize) {
             SetWindowLongPtrW(h, GWL_EXSTYLE, new);
             let _ = ShowWindow(h, SW_SHOW);
         }
+        // Windows 11: rounded corners and a native shadow/border for our
+        // frameless popup, like the system flyouts. Ignored on Windows 10.
+        let round = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&round) as u32,
+        );
     }
 }

@@ -12,24 +12,87 @@ export struct ClipItem {
 }
 
 // Segoe MDL2 Assets ships with Windows 10 and 11.
+global Glyph {
+    out property <string> pin: "\u{E718}";
+    out property <string> pinned: "\u{E840}";
+    out property <string> delete: "\u{E74D}";
+    out property <string> settings: "\u{E713}";
+    out property <string> back: "\u{E72B}";
+    out property <string> close: "\u{E711}";
+    out property <string> search: "\u{E721}";
+    out property <string> text: "\u{E8D2}";
+    out property <string> image: "\u{EB9F}";
+    out property <string> files: "\u{E8B7}";
+    out property <string> clipboard: "\u{E77F}";
+}
+
 component IconButton inherits Rectangle {
     in property <string> glyph;
     in property <bool> active;
+    in property <length> glyph-size: 12px;
     callback clicked;
     width: 28px;
     height: 28px;
-    border-radius: 4px;
-    background: ta.has-hover ? Palette.alternate-background : transparent;
+    border-radius: 6px;
+    background: ta.pressed ? Palette.foreground.with-alpha(0.12)
+              : ta.has-hover ? Palette.foreground.with-alpha(0.07)
+              : transparent;
+    animate background { duration: 90ms; }
     Text {
         text: root.glyph;
         font-family: "Segoe MDL2 Assets";
-        font-size: 13px;
-        color: root.active ? Palette.accent-background : Palette.foreground;
+        font-size: root.glyph-size;
+        color: root.active ? Palette.accent-background : Palette.foreground.with-alpha(0.8);
         horizontal-alignment: center;
         vertical-alignment: center;
     }
     ta := TouchArea {
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Small rounded label, e.g. the current range in the header.
+component Chip inherits Rectangle {
+    in property <string> text;
+    border-radius: 9px;
+    height: 18px;
+    background: Palette.foreground.with-alpha(0.07);
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-size: 10.5px;
+            vertical-alignment: center;
+            color: Palette.foreground.with-alpha(0.7);
+        }
+    }
+}
+
+// Keyboard hint in the footer: [key] label
+component Hint inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> label;
+    spacing: 4px;
+    Rectangle {
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Palette.foreground.with-alpha(0.15);
+        background: Palette.foreground.with-alpha(0.04);
+        HorizontalLayout {
+            padding-left: 5px;
+            padding-right: 5px;
+            padding-top: 1px;
+            padding-bottom: 1px;
+            Text { text: root.key; font-size: 9.5px; color: Palette.foreground.with-alpha(0.75); }
+        }
+    }
+    Text {
+        text: root.label;
+        font-size: 10px;
+        vertical-alignment: center;
+        color: Palette.foreground.with-alpha(0.5);
     }
 }
 
@@ -41,52 +104,111 @@ component ClipRow inherits Rectangle {
     callback remove;
     callback hovered;
 
-    height: 88px;
-    border-radius: 6px;
-    background: selected ? Palette.alternate-background.darker(0.05) : Palette.alternate-background;
-    border-width: selected ? 2px : 0px;
-    border-color: Palette.accent-background;
+    // Keep in sync with AppWindow.row-pitch.
+    height: 72px;
+    border-radius: 8px;
+    background: selected ? Palette.accent-background.with-alpha(0.13)
+              : ta.has-hover ? Palette.foreground.with-alpha(0.06)
+              : Palette.foreground.with-alpha(0.035);
+    animate background { duration: 90ms; }
 
     ta := TouchArea {
+        mouse-cursor: pointer;
         clicked => { root.paste(); }
         moved => { root.hovered(); }
     }
 
+    // Accent bar on the selected row.
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: selected ? 28px : 0px;
+        border-radius: 1.5px;
+        background: Palette.accent-background;
+        animate height { duration: 120ms; easing: ease-out; }
+    }
+
     HorizontalLayout {
-        padding: 8px;
-        spacing: 6px;
+        padding-left: 12px;
+        padding-right: 6px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 10px;
+
         VerticalLayout {
-            spacing: 4px;
-            if item.has-thumb : Image {
-                source: item.thumb;
-                image-fit: contain;
-                horizontal-alignment: left;
-                vertical-stretch: 1;
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 8px;
+                background: selected ? Palette.accent-background.with-alpha(0.18) : Palette.foreground.with-alpha(0.06);
+                Text {
+                    text: item.kind == "image" ? Glyph.image : item.kind == "files" ? Glyph.files : Glyph.text;
+                    font-family: "Segoe MDL2 Assets";
+                    font-size: 14px;
+                    color: selected ? Palette.accent-background : Palette.foreground.with-alpha(0.7);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            if item.has-thumb : Rectangle {
+                height: 36px;
+                clip: true;
+                border-radius: 4px;
+                Image {
+                    source: item.thumb;
+                    image-fit: contain;
+                    horizontal-alignment: left;
+                    width: parent.width;
+                    height: parent.height;
+                }
             }
             if !item.has-thumb : Text {
                 text: item.preview;
                 wrap: word-wrap;
                 overflow: elide;
-                vertical-stretch: 1;
+                max-height: 36px;
                 font-size: 13px;
                 color: Palette.foreground;
             }
-            Text {
-                text: item.time + (item.meta == "" ? "" : "  ·  " + item.meta);
-                font-size: 11px;
-                color: Palette.foreground.with-alpha(0.6);
+            HorizontalLayout {
+                spacing: 5px;
+                if item.pinned : Text {
+                    text: Glyph.pinned;
+                    font-family: "Segoe MDL2 Assets";
+                    font-size: 9px;
+                    vertical-alignment: center;
+                    color: Palette.accent-background;
+                }
+                Text {
+                    text: item.time + (item.meta == "" ? "" : "  ·  " + item.meta);
+                    font-size: 10.5px;
+                    overflow: elide;
+                    color: Palette.foreground.with-alpha(0.5);
+                }
             }
         }
-        VerticalLayout {
-            alignment: start;
-            spacing: 2px;
+
+        // Actions show on the selected (= hovered) row only.
+        HorizontalLayout {
+            alignment: center;
+            spacing: 0px;
+            opacity: selected ? 1 : 0;
+            animate opacity { duration: 90ms; }
             IconButton {
-                glyph: item.pinned ? "\u{E840}" : "\u{E718}";
+                glyph: item.pinned ? Glyph.pinned : Glyph.pin;
                 active: item.pinned;
                 clicked => { root.pin(); }
             }
             IconButton {
-                glyph: "\u{E74D}";
+                glyph: Glyph.delete;
                 clicked => { root.remove(); }
             }
         }
@@ -139,8 +261,8 @@ export component AppWindow inherits Window {
         search-box.focus();
     }
 
-    // Rows have a fixed height (88px) plus 8px spacing, so scrolling can be exact.
-    property <length> row-pitch: 96px;
+    // Rows have a fixed height (72px) plus 6px spacing, so scrolling can be exact.
+    property <length> row-pitch: 78px;
     function move(delta: int) {
         if items.length == 0 { return; }
         selected = Math.max(0, Math.min(items.length - 1, selected + delta));
@@ -153,10 +275,10 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Windows 11 draws a rounded native border; this keeps an edge on Windows 10.
     Rectangle {
         border-width: 1px;
-        border-color: Palette.border;
-        border-radius: 8px;
+        border-color: Palette.foreground.with-alpha(0.1);
     }
 
     FocusScope {
@@ -184,33 +306,34 @@ export component AppWindow inherits Window {
             spacing: 8px;
 
             HorizontalLayout {
-                spacing: 6px;
+                spacing: 4px;
+                padding-left: 4px;
+                height: 30px;
                 Text {
                     text: page == 0 ? "Clipboard" : page == 1 ? "Sozlamalar" : "Tozalash";
-                    font-size: 16px;
+                    font-size: 15px;
                     font-weight: 600;
                     vertical-alignment: center;
                     color: Palette.foreground;
                 }
-                Text {
-                    text: page == 0 ? range-label : "";
-                    font-size: 11px;
-                    vertical-alignment: center;
-                    color: Palette.foreground.with-alpha(0.6);
-                    horizontal-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    padding-left: 6px;
+                    if page == 0 && root.range-label != "" : Chip { text: root.range-label; }
                 }
+                Rectangle { horizontal-stretch: 1; }
                 if page == 0 : IconButton {
-                    glyph: "\u{E74D}"; // trash: open the cleanup page
+                    glyph: Glyph.delete; // open the cleanup page
                     clicked => { root.open-cleanup(); page = 2; }
                 }
                 IconButton {
-                    glyph: page == 0 ? "\u{E713}" : "\u{E72B}";
+                    glyph: page == 0 ? Glyph.settings : Glyph.back;
                     clicked => {
                         if page == 0 { root.open-settings(); page = 1; } else { page = 0; }
                     }
                 }
                 IconButton {
-                    glyph: "\u{E711}";
+                    glyph: Glyph.close;
                     clicked => { root.hide-popup(); }
                 }
             }
@@ -223,14 +346,14 @@ export component AppWindow inherits Window {
                 height: parent.height;
                 spacing: 8px;
                 search-box := LineEdit {
-                    placeholder-text: "Qidirish (butun tarix bo'yicha)";
+                    placeholder-text: "Qidirish…";
                     text <=> root.search;
                     edited(t) => { root.selected = 0; root.search-edited(t); }
                 }
                 list := ScrollView {
                     vertical-stretch: 1;
                     VerticalLayout {
-                        spacing: 8px;
+                        spacing: 6px;
                         for item[i] in root.items : ClipRow {
                             item: item;
                             selected: i == root.selected;
@@ -239,18 +362,44 @@ export component AppWindow inherits Window {
                             remove => { root.remove(i); }
                             hovered => { root.selected = i; }
                         }
-                        if root.items.length == 0 : Text {
-                            text: root.search == "" ? "Hozircha hech narsa yo'q.\nBiror narsani nusxalang (Ctrl+C)." : "Hech narsa topilmadi.";
-                            horizontal-alignment: center;
-                            color: Palette.foreground.with-alpha(0.6);
+                        if root.items.length == 0 : VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            padding-top: 110px;
+                            Text {
+                                text: root.search == "" ? Glyph.clipboard : Glyph.search;
+                                font-family: "Segoe MDL2 Assets";
+                                font-size: 30px;
+                                horizontal-alignment: center;
+                                color: Palette.foreground.with-alpha(0.3);
+                            }
+                            Text {
+                                text: root.search == "" ? "Hozircha hech narsa yo'q" : "Hech narsa topilmadi";
+                                font-size: 13px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                color: Palette.foreground.with-alpha(0.75);
+                            }
+                            Text {
+                                text: root.search == "" ? "Biror narsani nusxalang (Ctrl+C)" : "Boshqa so'z bilan qidirib ko'ring";
+                                font-size: 11px;
+                                horizontal-alignment: center;
+                                color: Palette.foreground.with-alpha(0.5);
+                            }
                         }
                     }
                 }
-                Text {
-                    text: "Enter: qo'yish · ↑↓: tanlash · Shift+Del: o'chirish · Esc: yopish";
-                    font-size: 10px;
-                    color: Palette.foreground.with-alpha(0.5);
-                    horizontal-alignment: center;
+                Rectangle {
+                    height: 1px;
+                    background: Palette.foreground.with-alpha(0.08);
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Hint { key: "Enter"; label: "qo'yish"; }
+                    Hint { key: "↑↓"; label: "tanlash"; }
+                    Hint { key: "Shift+Del"; label: "o'chirish"; }
+                    Hint { key: "Esc"; label: "yopish"; }
                 }
             }
 

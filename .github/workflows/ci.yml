@@ -27,6 +27,17 @@ jobs:
           if git ls-files | grep -Ei '\.(db|db3|sqlite|sqlite3)(-.*)?$'; then
             echo "A database file is tracked by git. Remove it: this repo is public." && exit 1
           fi
+      - name: Make sure the app has no networking code
+        shell: bash
+        run: |
+          # No HTTP/TLS/socket/async-runtime crates in the dependency tree...
+          if cargo tree -e normal --prefix none | grep -Eiw '^(reqwest|hyper|ureq|isahc|curl|attohttpc|surf|tokio|async-std|mio|rustls|native-tls|openssl|tungstenite|h2|socket2|quinn|websocket)'; then
+            echo "A networking crate was added. This app must never send data anywhere." && exit 1
+          fi
+          # ...and no direct socket/HTTP use in our own code.
+          if grep -rEn 'std::net|TcpStream|UdpSocket|WinHttp|InternetOpen|Networking' src; then
+            echo "Networking code found in src/." && exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: winplusv-windows-x64
